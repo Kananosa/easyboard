@@ -103,6 +103,37 @@ def locate_executable(explicit: str | None = None) -> str:
     raise EdaError("CLI_NOT_FOUND", "未找到嘉立创 EDA 专业版客户端（需 v4.1.70 以上），可用 --cli 或 EASYBOARD_CLI 指定可执行文件")
 
 
+SANDBOX_ENV = ("CODEX_SANDBOX", "CODEX_SANDBOX_NETWORK_DISABLED")
+
+
+def preflight() -> list[str]:
+    """启动编辑器 CLI 之前的环境检查。编辑器 CLI 启动时会先往「文稿/LCEDA-Pro/logs」写日志，
+    写不进去时客户端会弹「文件权限不足」对话框，所以先在本进程里试写，不行就给出原因，不去启动它。返回问题列表（空表示正常）。"""
+    problems = []
+    sandbox = [k for k in SANDBOX_ENV if os.environ.get(k)]
+    if sandbox:
+        problems.append(f"当前命令运行在 Agent 沙箱中（{', '.join(sandbox)}）：沙箱禁止写「文稿」目录、禁止连接编辑器。"
+                        "请让该命令在沙箱外运行（Codex：批准提升权限或使用 --sandbox danger-full-access，"
+                        "或在 config.toml 的 [sandbox_workspace_write] 加 writable_roots = [\"~/Documents/LCEDA-Pro\"] 与 network_access = true）")
+    for name in ("LCEDA-Pro", "EasyEDA-Pro"):
+        d = _documents_dir() / name
+        if not d.exists():
+            continue
+        probe = d / ".easyboard-write-test"
+        try:
+            probe.write_text("ok", encoding="utf-8")
+            probe.unlink()
+        except PermissionError as e:
+            hint = ("macOS 隐私保护阻止了访问「文稿」：系统设置 → 隐私与安全性 → 文件与文件夹（或完全磁盘访问权限），"
+                    "给运行 Agent 的应用（终端、VS Code、Codex、OpenCode 等）打开「文稿」权限后重启该应用"
+                    if sys.platform == "darwin" else "当前用户或安全软件（受控文件夹访问）不允许写该目录，请在安全设置中放行运行 Agent 的程序")
+            problems.append(f"无法写入 {d}（{e.strerror or e}）：{hint}")
+        except OSError:
+            pass
+        break
+    return problems
+
+
 def default_project_root() -> Path | None:
     """半离线 / 离线模式下客户端允许写入的第一个工程目录（config.json 的 APP_PROJECT_DIR）。
     可用环境变量 EASYBOARD_PROJECT_ROOT 指定。config.json 在「文档/LCEDA-Pro」（国际版 EasyEDA-Pro）下，macOS 与 Windows 相同。"""
@@ -123,8 +154,15 @@ def default_project_root() -> Path | None:
 class EdaCli:
     executable: str
 
+    _checked = False
+
     @classmethod
     def find(cls, explicit: str | None = None) -> "EdaCli":
+        if not cls._checked and not os.environ.get("EASYBOARD_SKIP_PREFLIGHT"):
+            problems = preflight()
+            if problems:
+                raise EdaError("ENV_BLOCKED", "；".join(problems))
+            cls._checked = True
         return cls(locate_executable(explicit))
 
     def run(self, args: list[str], timeout_s: float = 120) -> object:

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "easyboard"
 version = "0.1.0"
-description = "EasyBoard（易板）：读懂芯片手册、在嘉立创 EDA 专业版中完成选型、原理图、布局与布线的设计 Agent（第三方项目，非嘉立创官方）"
+description = "EasyBoard：硬件全流程 Agent——在嘉立创 EDA 专业版中完成选型、原理图、仿真、布局与布线，生成并编译固件，全程回读核对、自动调试（第三方项目，非嘉立创官方）"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"

@@ -6,7 +6,7 @@ description: >
   schematic, place parts by fixed rules, route with a fixed script (straight / 45° direct links, ground and stitching
   vias, local power pours, then the editor router), run DRC, and report every step. Use when the user asks to design a
   board, draw a schematic from requirements, select parts on 立创商城, or run the design loop
-  (中文触发：设计一块板、画原理图、器件选型、按需求出原理图和 PCB、跑设计闭环).
+  (中文触发：我想要一块……的板子、许愿画板、设计一块板、画原理图、器件选型、按需求出原理图和 PCB、跑设计闭环).
   Third-party community project, not an official EasyEDA/JLCEDA product. Works with the bundled easyeda-cli skill (CLI details) and easyeda-schematic-review skill (independent review).
 ---
 
@@ -57,5 +57,6 @@ description: >
 
 - 原位修改（`--target modify`）须用户同意；不删除、不清空用户工程中的其他内容；只关闭自己打开的编辑器会话。
 - 提示 PCB 未能加载时，请用户在其他窗口关闭该 PCB 标签页后重试。
+- 报 `ENV_BLOCKED`（沙箱或 macOS「文稿」权限）时，把提示原样告诉用户并停止，不要反复重试：每次启动编辑器 CLI 都会让客户端弹「文件权限不足」。需要用户让命令在沙箱外运行，或给运行 Agent 的应用打开「文稿」权限。
 - 不编造料号、引脚号或测试结果；拿不准的参数标为待确认。
 - 独立审查（可选）：easyeda-schematic-review skill。

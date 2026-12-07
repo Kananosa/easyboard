@@ -15,6 +15,19 @@ def _print(obj) -> None:
 
 
 def cmd_doctor(a) -> int:
+    import os
+    from .eda.cli import locate_executable, preflight
+    problems = preflight()
+    print(f"Python {sys.version.split()[0]}（{sys.executable}）；easyboard {Path(__file__).resolve().parent}")
+    try:
+        print(f"客户端：{locate_executable(a.cli)}")
+    except EdaError as e:
+        print(f"✗ {e}")
+        return 2
+    if problems:
+        for p_ in problems:
+            print(f"✗ {p_}")
+        return 3
     cli = EdaCli.find(a.cli)
     _print({"executable": cli.executable, "version": cli.version(), "doctor": cli.doctor(),
             "mode": cli.run(["mode", "query"]), "projectRoot": str(default_project_root())})
@@ -96,6 +109,47 @@ def cmd_sim(a) -> int:
         print(f"假设：{x}")
     print(f"详情：{out / 'sim.md'}")
     return 0 if res.get("ok") else 1
+
+
+def cmd_circuit(a) -> int:
+    """基本电路模板：list 列出；show 看说明；add 计算元件值并写入规格；power 只做电源选型。"""
+    import json as _json
+    from .circuits import DOCS, TEMPLATES, apply, choose_regulator
+    if a.action == "list":
+        for k, d in DOCS.items():
+            print(f"{k:12} {(d or '').strip().splitlines()[0]}")
+        return 0
+    if a.action == "show":
+        print((DOCS.get(a.name) or "没有这个模板").strip())
+        return 0
+    kv = dict(x.split("=", 1) for x in a.params)
+    num = {k: float(v) for k, v in kv.items() if k in ("vsupply", "current_ma", "value", "stray_pf", "vin_max", "vadc_max", "total_k", "vin", "vin_min", "vout")}
+    kv.update(num)
+    if a.action == "power":
+        r = choose_regulator(float(kv.get("vin", 5)), float(kv.get("vout", 3.3)), float(kv.get("current_ma", 300)), kv.get("vin_min"))
+        print(f"选择：{r['choice']}（{r['kind']}）")
+        for x in r["reasons"]:
+            print(f"  {x}")
+        return 0 if r["choice"] else 1
+    path = Path(a.spec)
+    spec = _json.loads(path.read_text(encoding="utf-8"))
+    f = TEMPLATES[a.name](spec, **kv)
+    apply(spec, f)
+    path.write_text(_json.dumps(spec, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"已加入 {path}：器件 {[p['ref'] for p in f.parts]}，网络 {list(f.nets)}")
+    for n in f.notes:
+        print(f"  {n}")
+    for t in f.todo:
+        print(f"  待办：{t}")
+    return 0
+
+
+def _circuit_args(a):
+    r = list(a.rest)
+    a.spec = r.pop(0) if a.action == "add" and r else None
+    a.name = r.pop(0) if a.action in ("add", "show") and r else None
+    a.params = r
+    return a
 
 
 def cmd_boards(a) -> int:
@@ -473,6 +527,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", help="输出目录（默认 runs/<时间>-<工程>-sim）")
     p.add_argument("--runs", default="runs")
     p.set_defaults(fn=cmd_sim)
+
+    p = sub.add_parser("circuit", help="基本电路模板：list / show 名称 / add 规格 名称 参数=值 … / power vin=5 vout=3.3 current_ma=300")
+    p.add_argument("action", choices=("list", "show", "add", "power"))
+    p.add_argument("rest", nargs="*")
+    p.set_defaults(fn=lambda a: cmd_circuit(_circuit_args(a)))
 
     p = sub.add_parser("boards", help="列出工程中的板子")
     p.add_argument("--project", required=True)

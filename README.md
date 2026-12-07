@@ -1,11 +1,27 @@
-# EasyBoard（易板）
+# EasyBoard：硬件全流程 Agent
 
-从需求到可布通的电路板：在嘉立创 EDA 专业版里完成选型、原理图、PCB 布局、接地与布线，每一步回读核对、留下记录。
-第三方社区项目，只使用嘉立创 EDA 专业版内置的官方 CLI，非嘉立创官方产品。
+易板。**许愿式做硬件**：说出想要什么板子，Agent 完成方案、选型、原理图、仿真、PCB 与程序；每一步回读核对、出错自动调试，形成闭环——
+发现问题自己定位、修改、重跑，直到全部通过，交给你一个可以下单的工程和可以编译的程序。
+
+适用于以 MCU 为核心的中小型板卡：控制板、传感器与采集板、USB 转接与调试工具、电源模块、物联网节点等；
+高速设计（DDR、射频、高速差分）后续逐步扩展。第三方社区项目，只使用嘉立创 EDA 专业版内置的官方 CLI，非嘉立创官方产品。
+
+## 它怎么工作
+
+| 阶段 | Agent 做什么 | 程序保证什么 | 状态 |
+| --- | --- | --- | --- |
+| 许愿 → 方案 | 拆需求：功能、供电、接口、尺寸；只追问会改变方案的参数 | — | ✅ |
+| 选型 | 定器件；电源按输入范围、电流、散热在低压差稳压器与降压芯片中选 | 料号、封装、基础库逐个核对；电源选型给出每个候选的理由 | ✅ |
+| 写规格 | 器件、网络、功能块；常用电路用模板（元件值由程序计算） | 规格检查：悬空网络、缺电流、引脚名、电流预算 | ✅ |
+| 原理图 | — | 按功能块分区绘制，回读网表逐脚核对 | ✅ |
+| 仿真 | — | ngspice：电源电压、压差余量、功耗、LED 电流、器件降额 | ✅ |
+| PCB | — | 规则排布、电源主干先布、直连布线、地平面与过孔、DRC 为 0 | ✅ |
+| 程序 | 按需求写应用逻辑 | 由回读网表生成引脚配置、时钟与驱动，本地编译 | 开发中 |
+| 自动调试 | 读每一步的摘要，定位问题，改规格或程序后重跑 | 每步给出失败原因与关键细节；同样的输入得到同样的结果 | 硬件部分 ✅ |
 
 #嘉立创EDA AI生态热身赛
 
-设计说明与规则见 [docs/design.md](docs/design.md)，目标验收表与测试用例见 [docs/acceptance.md](docs/acceptance.md)。
+设计说明与规则见 [docs/design.md](docs/design.md)，目标验收表、真实工程验证计划与测试用例见 [docs/acceptance.md](docs/acceptance.md)。
 
 ## 环境
 
@@ -30,6 +46,18 @@ easyboard selftest                  # 不开编辑器的自检
 | `EASYBOARD_PROJECT_ROOT` | 工程目录（默认读「文档/LCEDA-Pro/config.json」的 `APP_PROJECT_DIR`） |
 | `EASYBOARD_NGSPICE` | ngspice 可执行文件（Windows 用 `ngspice_con.exe`） |
 
+### 在其他 Agent（Codex、OpenCode 等）里用不了时
+
+`easyboard doctor` 会先检查环境。常见原因：
+
+| 现象 | 原因 | 处理 |
+| --- | --- | --- |
+| 客户端弹「文件权限不足 … LCEDA-Pro/logs … EPERM」 | macOS 隐私保护：运行 Agent 的应用没有「文稿」权限，它启动的编辑器 CLI 写不了日志 | 系统设置 → 隐私与安全性 → 文件与文件夹（或完全磁盘访问权限），给该应用打开「文稿」，重启该应用 |
+| `ENV_BLOCKED … 沙箱` | Agent 在沙箱中执行命令（如 Codex 默认），不能写「文稿」、不能连接编辑器 | 让命令在沙箱外运行；或在 Codex 的 config.toml `[sandbox_workspace_write]` 加 `writable_roots = ["~/Documents/LCEDA-Pro"]` 与 `network_access = true` |
+| 找不到 `easyboard` 命令 | 没有安装 | 在仓库里 `pip install -e .`，或在仓库目录用 `python3 -m easyboard` |
+| Agent 看不到 Skill | 没有装到该宿主 | `easyboard skills install --host codex`（或 `opencode`、`all`） |
+| 命令被中途终止 | 宿主的命令超时太短（`build` 需要 30–60 秒） | 调大该宿主的命令超时 |
+
 ## 作为 Agent Skill 使用
 
 ```sh
@@ -39,6 +67,8 @@ easyboard skills install --scope project       # 装进当前仓库（.claude/sk
 ```
 
 同时安装本项目 Skill `easyboard` 与官方 Skill `easyeda-cli`、`easyeda-schematic-review`（见 `easyboard/skills/third_party/NOTICE.md`）。
+
+计划扩展：WorkBuddy；以及不依赖 Agent 宿主、直接调用 DeepSeek API 的独立运行器（`easyboard agent`，也用于多模型评测）。
 
 ## 命令
 
@@ -85,6 +115,12 @@ easyboard evidence                             # 把各示例板最近一次通�
 | `--target` | `new-project` 新建工程 / `new-board` 在已有工程中新建板子 / `modify` 原位修改 | 不存在则新建工程，存在则新建板子 |
 | `--route-style` | `chamfer45` / `orthogonal` / `free45` / `free90` | `chamfer45` |
 | `--signal-width` | 8 或 10 mil 等，最低 8 | 8 mil |
+
+## 验证
+
+- 回归测试：三块小板（下面「设计规格」中的示例），每次修改后自动跑，保证规则与结果不倒退。
+- 真实工程验证（进行中）：工业采集 / 控制节点（ESP32-C3、宽压降压、RS-485、继电器、光耦输入）、双路电机驱动板（大电流、散热）、
+  以及复刻已有的真实板子并与人工设计对比。计划与指标见 [docs/acceptance.md](docs/acceptance.md)。
 
 ## 设计规格
 
