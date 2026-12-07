@@ -5,7 +5,7 @@
   2 环境：是否在 Agent 沙箱中、能否写「文稿/LCEDA-Pro」（不能自动修复，给出设置方法）
   3 进程与连接：客户端是否在运行、CLI 能否连上（--fix：没运行就启动并等待连上；--restart：卡住时先正常停止再启动）
   4 窗口：在运行却没有可见窗口时（窗口都关了，但后台服务还在），点 Dock 图标常常没反应（--fix：新开一个窗口并确认）
-  5 工程目录与运行模式：工程目录可写；运行模式为离线或半离线（.eprj3 文件夹工程需要）
+  5 工程目录与运行模式：工程目录可写；运行模式应为半离线（全离线用本地离线库，符号和封装可能出错；--fix 切到半离线）
 只做对用户无损的操作：不关闭、不中止任何会话；停止客户端只在明确给出 --restart 时进行，且先检查没有用户打开的窗口。
 """
 from __future__ import annotations
@@ -152,13 +152,49 @@ def diagnose(explicit_cli: str | None = None, fix: bool = False, restart: bool =
         put(True, f"工程目录：{root}")
     else:
         put(False, f"工程目录：{root or '未找到'} 不存在或不可写；在客户端设置中确认工程目录，或用 EASYBOARD_PROJECT_ROOT 指定")
-    try:
-        mode = (cli.run(["mode", "query"]) or {}).get("mode", "")
-        put(str(mode).lower() in ("offline", "half_offline"), f"运行模式：{mode}"
-            + ("" if str(mode).lower() in ("offline", "half_offline") else "（.eprj3 文件夹工程需要离线或半离线模式，可在客户端切换）"))
-    except (EdaError, OSError, subprocess.SubprocessError) as e:
-        put(False, f"运行模式：读取失败 {e}")
+    mode_ok, text = check_mode(cli, fix)
+    put(mode_ok, text)
     return lines, ok
+
+
+def configured_mode() -> tuple[str | None, int | None]:
+    """config.json 里设置的运行模式（type）与启动联网超时（connectTimeout，毫秒）。"""
+    import json as _json
+    from .cli import _documents_dir
+    for name in ("LCEDA-Pro", "EasyEDA-Pro"):
+        cfg = _documents_dir() / name / "config.json"
+        try:
+            d = _json.loads(cfg.read_text(encoding="utf-8"))
+            return str(d.get("type") or "").upper() or None, d.get("connectTimeout")
+        except (OSError, ValueError):
+            continue
+    return None, None
+
+
+def check_mode(cli: EdaCli, fix: bool = False) -> tuple[bool, str]:
+    """运行模式：半离线最合适（工程在本地 .eprj3，系统器件库在线查询、始终最新）；全离线用本地离线库，可能过旧或不全，
+    原理图符号与封装会出错；在线模式工程在云端，CLI 不能切入也不能切出。
+    客户端启动时若在 connectTimeout 内连不上网络，会从半离线回落到全离线（config.json 仍写着半离线）。"""
+    try:
+        mode = str((cli.run(["mode", "query"]) or {}).get("mode", "")).upper()
+    except (EdaError, OSError, subprocess.SubprocessError) as e:
+        return False, f"运行模式：读取失败 {e}"
+    conf, timeout = configured_mode()
+    if mode == "HALF_OFFLINE":
+        return True, "运行模式：半离线（工程在本地，器件库在线查询）"
+    if mode == "ONLINE":
+        return False, "运行模式：在线（工程在云端）。CLI 用本地 .eprj3 工程，需要半离线；在线模式不能用命令切换，请在客户端设置里切到半离线后重开"
+    why = ("客户端启动时没连上网络（连接超时 %s 毫秒），从设置的半离线回落到了全离线" % timeout) if conf == "HALF_OFFLINE" else "设置为全离线"
+    if not fix:
+        return False, f"运行模式：全离线（{why}）。全离线用本地离线器件库，可能过旧或不全，原理图符号和封装会出错。运行 easyboard doctor --fix 切到半离线"
+    try:
+        cli.run(["mode", "switch", "--target", "half_offline"], timeout_s=60)
+        now = str((cli.run(["mode", "query"]) or {}).get("mode", "")).upper()
+    except (EdaError, OSError, subprocess.SubprocessError) as e:
+        return False, f"运行模式：全离线（{why}），切换失败 {e}"
+    if now != "HALF_OFFLINE":
+        return False, f"运行模式：全离线（{why}），切换后仍为 {now}；检查网络或代理后重启客户端"
+    return True, f"运行模式：原为全离线（{why}），已切到半离线，器件库改为在线查询（立即生效，已写入 config.json）"
 
 
 def _sessions(cli: EdaCli) -> list[dict]:

@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import base64
+import os
 import io
 import json
 import time
@@ -315,6 +316,12 @@ def build(spec: DesignSpec, cli: EdaCli, run_root: Path, show: bool = False, kee
             s["output"] = out
             exists = bool(target and (target / f"{spec.name}.eprj3").exists())
             report["targetMode"] = target_mode
+            run_mode = str((out.get("mode") or {}).get("mode", "")).upper()
+            if run_mode != "HALF_OFFLINE" and not os.environ.get("EASYBOARD_ALLOW_OFFLINE"):
+                s["ok"] = False
+                s["summary"] = (f"运行模式为 {run_mode or '未知'}：全离线用本地离线器件库，原理图符号与封装可能出错；在线模式工程在云端。"
+                                "运行 easyboard doctor --fix 切到半离线后重试")
+                raise StepFailed(s["summary"])
             if target_mode == "new-project" and exists:
                 s["ok"] = False
                 s["summary"] = f"工程已存在：{target}。请与用户确认：新建工程（换名字）、在该工程里新建板子、还是原位修改"

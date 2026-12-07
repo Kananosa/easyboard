@@ -329,6 +329,7 @@ User Shell Folders 读取（兼容 OneDrive 重定向）；ngspice 在 Windows �
 | 半离线模式下 `getProjectsPaths`、`getAllProjectsUuid`、`deleteProject` 不可用 | 工程目录读 `config.json` 的 `APP_PROJECT_DIR` |
 | `batchSearchDevices` 返回内部错误 | 改用 `getByLcscIds` / `search` |
 | 官方检测脚本找不到中文名的国内版 Mac 客户端 | 按可执行文件名识别；已提交上游 PR #1 |
+| 运行模式：在线（工程在云端）/ 半离线（工程在本地、系统器件库在线查询）/ 全离线（本地离线库，可能过旧或不全）。命令行只能在半离线与全离线之间切换；客户端启动时在 connectTimeout（默认 5000 毫秒）内连不上网络会从半离线回落到全离线，此时 config.json 仍写着半离线 | `doctor` 比对实际模式与 config.json 的 `type`，指出是设置还是回落；`--fix` 执行 `mode switch --target half_offline`；`build` 在非半离线时停止，避免用错的符号与封装 |
 | 窗口全部关闭后客户端仍在后台运行（作为 CLI 服务），点 Dock 图标常常不出窗口，表现为「打不开」 | `easyboard doctor` 通过 `session list` 判断有无可见窗口，`--fix` 用 `activate --new-window true` 新开窗口；客户端没运行时启动并等待连上；卡住时 `--restart` 先 `stop` 再启动 |
 | 数据接口 `sch_SourcePrimitiveWire.add` 每次写入一个独立的导线组，端点重合也不连通（文档也写明「同网络折线若写成多个 WIRE 组，即使端点相同也不会连通」） | 原理图不画导线与导线相接的结构，只用「引脚—导线—引脚 / 符号」连接；相邻同网络引脚用阶梯符号（S1b） |
 | 数据接口写入后再保存打开着的画布文档，会用旧副本覆盖数据接口写入的导线与符号（实测一次整页只剩 2 个网络） | 画布接口只在数据接口写入之前使用（原位修改时移动器件），保存后立即关闭该图页标签 |

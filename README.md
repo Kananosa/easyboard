@@ -77,6 +77,7 @@ python3 -m venv .venv                        # Windows：py -m venv .venv
 | --- | --- | --- |
 | 客户端弹「文件权限不足 … LCEDA-Pro/logs … EPERM」 | macOS 隐私保护：运行 Agent 的应用没有「文稿」权限，它启动的编辑器 CLI 写不了日志 | 系统设置 → 隐私与安全性 → 文件与文件夹（或完全磁盘访问权限），给该应用打开「文稿」，重启该应用 |
 | `ENV_BLOCKED … 沙箱` | Agent 在沙箱中执行命令（如 Codex 默认），不能写「文稿」、不能连接编辑器 | 让命令在沙箱外运行；或在 Codex 的 config.toml `[sandbox_workspace_write]` 加 `writable_roots = ["~/Documents/LCEDA-Pro"]` 与 `network_access = true` |
+| 原理图符号、封装很多不对；命令行总是半离线，进不了在线模式 | 运行模式：命令行只用半离线或全离线（在线模式工程在云端，命令行不能切入）。全离线用本地离线器件库，可能过旧或不全；客户端启动时若没连上网络，会从半离线回落到全离线 | `easyboard doctor` 会指出是哪种；`--fix` 切到半离线（器件库在线查询，立即生效）。启动前确认网络可用 |
 | 找不到 `easyboard` 命令 | 没有安装 | 在仓库里 `pip install -e .`，或在仓库目录用 `python3 -m easyboard` |
 | Agent 看不到 Skill | 没有装到该宿主 | `easyboard skills install --host codex`（或 `opencode`、`all`） |
 | 命令被中途终止 | 宿主的命令超时太短（`build` 需要 30–60 秒） | 调大该宿主的命令超时 |
