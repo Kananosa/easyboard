@@ -34,7 +34,7 @@
 
 ```sh
 pip install -e ".[preview]"        # 安装后可直接用 easyboard 命令；不安装时用 python3 -m easyboard（Windows 用 py -m easyboard）
-easyboard doctor                    # 检查客户端、CLI 连接和工程目录
+easyboard doctor                    # 排查客户端、连接、窗口、工程目录；有问题加 --fix 自动修复
 easyboard selftest                  # 不开编辑器的自检
 ```
 
@@ -48,7 +48,7 @@ easyboard selftest                  # 不开编辑器的自检
 
 ### 在其他 Agent（Codex、OpenCode 等）里用不了时
 
-`easyboard doctor` 会先检查环境。常见原因：
+嘉立创打不开、没有窗口、连不上时，运行 `easyboard doctor`：它逐项检查客户端、环境、连接、窗口、工程目录与运行模式，`--fix` 自动启动客户端或新开窗口，`--restart` 在客户端卡住时正常停止并重启（有用户窗口时不执行）。其他 Agent 里常见的原因：
 
 | 现象 | 原因 | 处理 |
 | --- | --- | --- |

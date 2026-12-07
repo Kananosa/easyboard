@@ -291,6 +291,7 @@ User Shell Folders 读取（兼容 OneDrive 重定向）；ngspice 在 Windows �
 | 半离线模式下 `getProjectsPaths`、`getAllProjectsUuid`、`deleteProject` 不可用 | 工程目录读 `config.json` 的 `APP_PROJECT_DIR` |
 | `batchSearchDevices` 返回内部错误 | 改用 `getByLcscIds` / `search` |
 | 官方检测脚本找不到中文名的国内版 Mac 客户端 | 按可执行文件名识别；已提交上游 PR #1 |
+| 窗口全部关闭后客户端仍在后台运行（作为 CLI 服务），点 Dock 图标常常不出窗口，表现为「打不开」 | `easyboard doctor` 通过 `session list` 判断有无可见窗口，`--fix` 用 `activate --new-window true` 新开窗口；客户端没运行时启动并等待连上；卡住时 `--restart` 先 `stop` 再启动 |
 | 数据接口 `sch_SourcePrimitiveWire.add` 每次写入一个独立的导线组，端点重合也不连通（文档也写明「同网络折线若写成多个 WIRE 组，即使端点相同也不会连通」） | 原理图不画导线与导线相接的结构，只用「引脚—导线—引脚 / 符号」连接；相邻同网络引脚用阶梯符号（S1b） |
 | 数据接口写入后再保存打开着的画布文档，会用旧副本覆盖数据接口写入的导线与符号（实测一次整页只剩 2 个网络） | 画布接口只在数据接口写入之前使用（原位修改时移动器件），保存后立即关闭该图页标签 |
 | 在板子建好后另开会话改名的原理图上，数据接口 `sch_SourcePrimitiveComponent.update` 会清空器件引用（DRC 报 MISSDEVICE / MISSFOOTPRINT） | 原位修改时用画布接口 `sch_PrimitiveComponent.modify` 移动器件并保存；检测到引用已丢失的器件时按库重新放置；新建板子时在同一会话内改名并回读确认 |

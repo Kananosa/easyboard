@@ -15,23 +15,18 @@ def _print(obj) -> None:
 
 
 def cmd_doctor(a) -> int:
-    import os
-    from .eda.cli import locate_executable, preflight
-    problems = preflight()
-    print(f"Python {sys.version.split()[0]}（{sys.executable}）；easyboard {Path(__file__).resolve().parent}")
-    try:
-        print(f"客户端：{locate_executable(a.cli)}")
-    except EdaError as e:
-        print(f"✗ {e}")
-        return 2
-    if problems:
-        for p_ in problems:
-            print(f"✗ {p_}")
-        return 3
-    cli = EdaCli.find(a.cli)
-    _print({"executable": cli.executable, "version": cli.version(), "doctor": cli.doctor(),
-            "mode": cli.run(["mode", "query"]), "projectRoot": str(default_project_root())})
-    return 0
+    """排查「嘉立创打不开 / 连不上」：客户端、环境、进程与连接、窗口、工程目录与运行模式。--fix 自动修复，--restart 允许重启客户端。"""
+    from .eda.diagnose import diagnose
+    if a.json:
+        cli = EdaCli.find(a.cli)
+        _print({"executable": cli.executable, "version": cli.version(), "doctor": cli.doctor(),
+                "mode": cli.run(["mode", "query"]), "projectRoot": str(default_project_root())})
+        return 0
+    lines, ok = diagnose(a.cli, fix=a.fix or a.restart, restart=a.restart)
+    print("\n".join(lines))
+    if not ok and not (a.fix or a.restart):
+        print("可运行 easyboard doctor --fix 自动修复（启动客户端、新开窗口）")
+    return 0 if ok else 1
 
 
 def cmd_window(a) -> int:
@@ -509,7 +504,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--cli", help="嘉立创 EDA 可执行文件路径（默认自动查找）")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    sub.add_parser("doctor", help="检查客户端、CLI 连接和运行模式").set_defaults(fn=cmd_doctor)
+    p = sub.add_parser("doctor", help="排查嘉立创打不开 / 连不上：客户端、环境、连接、窗口、工程目录（--fix 自动修复）")
+    p.add_argument("--fix", action="store_true", help="自动修复：没运行就启动客户端；在后台运行却没有窗口就新开窗口")
+    p.add_argument("--restart", action="store_true", help="客户端卡住时正常停止并重启（没有用户打开的窗口时才执行）")
+    p.add_argument("--json", action="store_true", help="输出原始连接信息")
+    p.set_defaults(fn=cmd_doctor)
     sub.add_parser("window", help="编辑器在后台运行却没有窗口时，新开一个窗口并置前").set_defaults(fn=cmd_window)
 
     p = sub.add_parser("parts", help="按立创 C 编号核对器件（每个料号一行）")
@@ -624,6 +623,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     except EdaError as e:
         print(f"EDA 错误 {e}", file=sys.stderr)
+        if getattr(a, "fn", None) is not cmd_doctor:
+            print("排查：运行 easyboard doctor --fix（自动启动客户端、新开窗口；会逐项说明原因）", file=sys.stderr)
         return 3
 
 
