@@ -1,0 +1,30 @@
+* EasyBoard 电源网络模型：demo1 / ch340-usb-serial
+Vsrc_J1_5v src_5v 0 DC 5
+Rsrc_J1_5v src_5v 5v 0.1
+CC1 5v 0 1e-05
+CC2 v3 0 1e-07
+CC3 5v 0 1e-07
+DLED1 5v led_k Dled1
+.model Dled1 D(IS=4.576e-20 N=2)
+RR1 cc1 0 5100
+RR2 cc2 0 5100
+RR3 led_k 0 1000
+IU1_5v 5v 0 DC 0.007
+.control
+op
+print v(5v)
+print v(cc1)
+print v(cc2)
+print v(led_k)
+print v(rxd)
+print v(txd)
+print v(usb_dn)
+print v(usb_dp)
+print v(v3)
+print i(vsrc_j1_5v)
+print @rr1[i]
+print @rr2[i]
+print @rr3[i]
+print @dled1[id]
+.endc
+.end

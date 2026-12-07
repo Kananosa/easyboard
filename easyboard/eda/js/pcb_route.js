@@ -1,0 +1,136 @@
+// 布线：（可选）主地网络在顶 / 底层整板铺铜、贴片地焊盘就近打过孔；按所选风格自动布线其余网络；
+// 重新填充覆铜、DRC、保存，并读回走线统计横竖比例。
+// args: { pourNet（主地，不参与布线）, createGround, pours: [{net, layer, rect:[x0,y0,x1,y1], priority, role}],
+//         vias: [{x,y,fromX,fromY}], holeMil, diameterMil, trackMil,
+//         tracks: [{net, layer, width, points: [[x,y],...]}]：固定脚本规划的直连走线（design/direct_route.py），先于自动布线创建，
+//         自动布线保留已有走线，只布剩余连接，
+//         clearSignal: 布线前删除非地网络的走线 / 圆弧 / 过孔（重新布线时用），
+//         engine: { kind: 'ultra', config } | { kind: 'regular', cornerStyle, ignoreNets },
+//         fallbackEngine：主引擎跳过了靠覆铜连接的电源网络时给出；布线后 DRC 报「未连接」才用它补线, timeoutMs }
+const a = __CLI__.args;
+const steps = [];
+const sleep = (ms) => new Promise((r) => eda.sys_Timer.setTimeoutTimer('easyboard-' + Math.random(), ms, r));
+const step = async (name, fn) => { const t0 = Date.now(); try { const v = await fn(); steps.push({ name, ok: true, ms: Date.now() - t0, value: v }); return v; } catch (e) { steps.push({ name, ok: false, ms: Date.now() - t0, error: String((e && e.message) || e) }); } };
+const st = (o, k) => (typeof o['getState_' + k] === 'function' ? o['getState_' + k]() : undefined);
+const keep = new Set(a.pourNet ? [a.pourNet] : []);
+const pourIds = [];
+
+if (a.clearSignal) {
+  await step('clearSignal', async () => {
+    let n = 0;
+    for (const cls of [eda.pcb_PrimitiveLine, eda.pcb_PrimitiveArc, eda.pcb_PrimitiveVia]) {
+      const ids = (await cls.getAll()).filter((p) => st(p, 'Net') && !keep.has(st(p, 'Net'))).map((p) => st(p, 'PrimitiveId'));
+      if (ids.length) { await cls.delete(ids); n += ids.length; }
+    }
+    return n;
+  });
+}
+if (a.createGround !== false) {
+  // 分区铺铜。编辑器按同层创建顺序排优先级（请求的优先级超出现有数量时置底），
+  // 所以先建分区（优先级数值小），再建整板平面，并按每层的创建序号传优先级。
+  const order = [...(a.pours || [])].sort((x, y) => x.priority - y.priority);
+  const perLayer = {};
+  for (const q of order) {
+    const pri = perLayer[q.layer] = (perLayer[q.layer] === undefined ? 0 : perLayer[q.layer] + 1);
+    const id = await step(`pour_${q.net}_L${q.layer}`, async () => {
+      const [x0, y0, x1, y1] = q.rect;
+      const poly = eda.pcb_MathPolygon.createPolygon([x0, y0, 'L', x1, y0, x1, y1, x0, y1, x0, y0]);
+      const p = await eda.pcb_PrimitivePour.create(q.net, q.layer, poly, 'solid', false, `${q.net}_L${q.layer}`, pri);
+      return p && p.getState_PrimitiveId();
+    });
+    pourIds.push({ id, net: q.net, layer: q.layer, role: q.role, priority: pri });
+  }
+  await step('groundVias', async () => {
+    for (const v of a.vias || []) {
+      await eda.pcb_PrimitiveVia.create(a.pourNet, v.x, v.y, a.holeMil, a.diameterMil);
+      await eda.pcb_PrimitiveLine.create(a.pourNet, 1, v.fromX, v.fromY, v.x, v.y, a.trackMil);
+    }
+    return (a.vias || []).length;
+  });
+}
+if ((a.tracks || []).length) {
+  await step('directTracks', async () => {
+    let n = 0;
+    for (const t of a.tracks) {
+      for (let i = 0; i + 1 < t.points.length; i++) {
+        const [x0, y0] = t.points[i]; const [x1, y1] = t.points[i + 1];
+        if (await eda.pcb_PrimitiveLine.create(t.net, t.layer || 1, x0, y0, x1, y1, t.width)) n += 1;
+      }
+    }
+    return n;
+  });
+}
+if ((a.pours || []).length || a.pourNet) await step('fillPour', async () => { await eda.pcb_PrimitivePour.rebuildAllCopperRegions(); return true; });
+
+// 自动布线一次：返回作业最终状态
+const route = async (e, tag) => {
+  let job = await step(`startAutoRouting:${tag}:${e.kind}`, () => (e.kind === 'ultra'
+    ? eda.pcb_Document.startAutoRouting({ optimization: 2, existingPrimitiveMode: 'keep', engineConfig: e.config })  // 2 = ULTRA_FAST
+    : eda.pcb_Document.startAutoRouting({ optimization: 1, cornerStyle: e.cornerStyle, layers: [1, 2], existingPrimitiveMode: 'keep', ignoreNets: e.ignoreNets || [] })));
+  if (!job && e.kind === 'ultra') { // 极速引擎拒绝参数时退回常规引擎 90°
+    job = await step(`fallback:regular90:${tag}`, () => eda.pcb_Document.startAutoRouting({ optimization: 1, cornerStyle: 1, layers: [1, 2], existingPrimitiveMode: 'keep', ignoreNets: [...keep] }));
+  }
+  let s = null;
+  if (job && job.jobId) {
+    const t0 = Date.now();
+    while (Date.now() - t0 < (a.timeoutMs || 300000)) {
+      await sleep(2000);
+      s = await eda.pcb_Document.getAutoJobStatus(job.jobId);
+      if (!s || ['completed', 'failed', 'cancelled', 'canceled', 'error'].includes(String(s.state).toLowerCase())) break;
+    }
+    steps.push({ name: `routeStatus:${tag}`, ok: !!s && String(s.state).toLowerCase() === 'completed', ms: Date.now() - t0, value: s });
+  }
+  return s;
+};
+let fills = [];
+const refill = async (tag) => {
+  if (!((a.pours || []).length || a.pourNet)) return;
+  const res = await step(`refillPour:${tag}`, () => eda.pcb_PrimitivePour.rebuildAllCopperRegions());
+  // 每块覆铜实际铺出的铜皮块数；为 0 说明被其他覆铜完全盖住或区域内无可铺空间
+  const n = (x) => (x && x.pourFills ? x.pourFills.length : 0);
+  fills = pourIds.map((q) => ({ ...q, fillCount: n((res || []).find((r) => r && r.pourPrimitiveId === q.id)) }));
+};
+const noConnection = async () => {
+  try {
+    const r = await eda.pcb_Drc.checkDetailed({ includeGroups: true });
+    return (r.violations || []).filter((v) => v.errorType === 'No Connection').map((v) => ({ x: v.position && v.position.x, y: v.position && v.position.y, obj: v.obj1Type }));
+  } catch (err) { return null; }
+};
+
+let status = await route(a.engine || { kind: 'regular', cornerStyle: 1, ignoreNets: [...keep] }, 'main');
+await refill('main');
+// 电源分域时，主引擎不布电源网络（由各自的电源覆铜连接）；DRC 报「未连接」时再用补线引擎布全部剩余连接
+let powerByPour = null;
+if (a.fallbackEngine) {
+  const open = await noConnection();
+  steps.push({ name: 'checkConnection', ok: !!open && open.length === 0, value: open });
+  powerByPour = !!open && open.length === 0;
+  if (!powerByPour) {
+    status = await route(a.fallbackEngine, 'fallback');
+    await refill('fallback');
+  }
+}
+
+// 走线统计：非地网络的直线段按方向分类（横 / 竖 / 斜），另计圆弧
+const stats = { segments: 0, orthoMil: 0, diagMil: 0, arcs: 0, vias: 0 };
+for (const l of await eda.pcb_PrimitiveLine.getAll()) {
+  if (!st(l, 'Net') || keep.has(st(l, 'Net'))) continue;
+  const dx = Math.abs(st(l, 'EndX') - st(l, 'StartX')), dy = Math.abs(st(l, 'EndY') - st(l, 'StartY'));
+  const len = Math.hypot(dx, dy);
+  stats.segments += 1;
+  if (dx < 0.5 || dy < 0.5) stats.orthoMil += len; else stats.diagMil += len;
+}
+stats.arcs = (await eda.pcb_PrimitiveArc.getAll()).filter((x) => st(x, 'Net') && !keep.has(st(x, 'Net'))).length;
+stats.vias = (await eda.pcb_PrimitiveVia.getAll()).filter((x) => st(x, 'Net') && !keep.has(st(x, 'Net'))).length;
+stats.orthoRatio = +(stats.orthoMil / Math.max(1, stats.orthoMil + stats.diagMil)).toFixed(3);
+
+let drc;
+try { drc = await eda.pcb_Drc.check(true, false, true); } catch (err) { drc = { error: String((err && err.message) || err) }; }
+const saved = await eda.pcb_Document.save();
+// 读回最终走线与过孔（核对直连是否被保留、生成布线预览图）
+const routed = {
+  lines: (await eda.pcb_PrimitiveLine.getAll()).filter((l) => st(l, 'Layer') === 1 || st(l, 'Layer') === 2).map((l) => ({
+    net: st(l, 'Net') || '', layer: st(l, 'Layer'), x0: st(l, 'StartX'), y0: st(l, 'StartY'), x1: st(l, 'EndX'), y1: st(l, 'EndY'), width: st(l, 'LineWidth') })),
+  vias: (await eda.pcb_PrimitiveVia.getAll()).map((v) => ({ net: st(v, 'Net') || '', x: st(v, 'X'), y: st(v, 'Y'), d: st(v, 'Diameter') })),
+};
+return { steps, status, stats, fills, drc, saved, routed, powerByPour };

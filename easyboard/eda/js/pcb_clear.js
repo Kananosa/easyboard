@@ -1,0 +1,21 @@
+// 原位重新排布前清理 PCB：删除走线、圆弧、过孔、覆铜和板框（这些都由程序生成），器件保留（对象与位号不变）。
+// args: { pcbUuid }
+const st = (o, k) => (typeof o['getState_' + k] === 'function' ? o['getState_' + k]() : undefined);
+const tab = await eda.dmt_EditorControl.openDocument(__CLI__.args.pcbUuid);
+if (tab) { try { await eda.dmt_EditorControl.activateDocument(tab); } catch (e) { /* 激活失败时仍按 UUID 等待 */ } }
+if (!(await eda.dmt_EditorControl.waitForDocumentReady(tab || __CLI__.args.pcbUuid, 20000))) {
+  throw new Error('PCB 文档未能加载（状态 ' + (await eda.dmt_EditorControl.getDocumentReadyState(__CLI__.args.pcbUuid)) +
+    '）。常见原因：该 PCB 正在另一个编辑器窗口中打开；请在其他窗口关闭该 PCB 标签页后重试');
+}
+const removed = {};
+const del = async (name, cls, filter) => {
+  const ids = (await cls.getAll()).filter(filter || (() => true)).map((p) => st(p, 'PrimitiveId'));
+  if (ids.length) await cls.delete(ids);
+  removed[name] = ids.length;
+};
+await del('pours', eda.pcb_PrimitivePour);
+await del('lines', eda.pcb_PrimitiveLine);
+await del('arcs', eda.pcb_PrimitiveArc);
+await del('vias', eda.pcb_PrimitiveVia);
+await del('boardOutline', eda.pcb_PrimitivePolyline, (p) => st(p, 'Layer') === 11);
+return { removed, components: (await eda.pcb_PrimitiveComponent.getAll()).length };

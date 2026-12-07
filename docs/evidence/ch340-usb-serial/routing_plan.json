@@ -1,0 +1,579 @@
+{
+ "style": "chamfer45",
+ "signalWidthMil": 8.0,
+ "groundNet": "GND",
+ "boardMil": [
+  1161.4,
+  826.8
+ ],
+ "netProps": {
+  "5V": {
+   "kind": "power",
+   "currentMa": 100.0,
+   "domain": null,
+   "widthMil": 15.0,
+   "basis": "100 mA：IPC-2221（外层 1 oz、温升 10 °C）需 0.5 mil，×1.5 为 0.7 mil；1 mm/A 经验值 3.9 mil；下限 15 mil；取「下限」15 mil",
+   "pour": false,
+   "specNet": "5V"
+  },
+  "GND": {
+   "kind": "ground",
+   "currentMa": 0.0,
+   "domain": null,
+   "pour": false,
+   "specNet": "GND"
+  },
+  "USB_DP": {
+   "kind": "signal",
+   "currentMa": 0.0,
+   "domain": null,
+   "widthMil": 8.0,
+   "basis": "未给电流，取所选信号线宽 8 mil",
+   "pour": false,
+   "specNet": "USB_DP"
+  },
+  "USB_DN": {
+   "kind": "signal",
+   "currentMa": 0.0,
+   "domain": null,
+   "widthMil": 8.0,
+   "basis": "未给电流，取所选信号线宽 8 mil",
+   "pour": false,
+   "specNet": "USB_DN"
+  },
+  "CC1": {
+   "kind": "signal",
+   "currentMa": 0.0,
+   "domain": null,
+   "widthMil": 8.0,
+   "basis": "未给电流，取所选信号线宽 8 mil",
+   "pour": false,
+   "specNet": "CC1"
+  },
+  "$1N521": {
+   "kind": "signal",
+   "currentMa": 0.0,
+   "domain": null,
+   "widthMil": 8.0,
+   "basis": "未给电流，取所选信号线宽 8 mil",
+   "pour": false,
+   "specNet": "CC2"
+  },
+  "V3": {
+   "kind": "signal",
+   "currentMa": 0.0,
+   "domain": null,
+   "widthMil": 8.0,
+   "basis": "未给电流，取所选信号线宽 8 mil",
+   "pour": false,
+   "specNet": "V3"
+  },
+  "TXD": {
+   "kind": "signal",
+   "currentMa": 0.0,
+   "domain": null,
+   "widthMil": 8.0,
+   "basis": "未给电流，取所选信号线宽 8 mil",
+   "pour": false,
+   "specNet": "TXD"
+  },
+  "RXD": {
+   "kind": "signal",
+   "currentMa": 0.0,
+   "domain": null,
+   "widthMil": 8.0,
+   "basis": "未给电流，取所选信号线宽 8 mil",
+   "pour": false,
+   "specNet": "RXD"
+  },
+  "$1N542": {
+   "kind": "signal",
+   "currentMa": 0.0,
+   "domain": null,
+   "widthMil": 8.0,
+   "basis": "未给电流，取所选信号线宽 8 mil",
+   "pour": false,
+   "specNet": "LED_K"
+  }
+ },
+ "widthClasses": [
+  {
+   "name": "W15",
+   "nets": [
+    "5V"
+   ],
+   "width": 15.0,
+   "priority": 100
+  },
+  {
+   "name": "W8",
+   "nets": [
+    "$1N521",
+    "$1N542",
+    "CC1",
+    "RXD",
+    "TXD",
+    "USB_DN",
+    "USB_DP",
+    "V3"
+   ],
+   "width": 8.0,
+   "priority": 99
+  }
+ ],
+ "direct": {
+  "tracks": [
+   {
+    "net": "5V",
+    "layer": 1,
+    "width": 15.0,
+    "shape": "直线",
+    "from": "C1.1",
+    "to": "J1.B4A9",
+    "lengthMil": 92.3,
+    "points": [
+     [
+      767.1,
+      586.3
+     ],
+     [
+      859.4,
+      586.3
+     ]
+    ],
+    "trunk": true
+   },
+   {
+    "net": "5V",
+    "layer": 1,
+    "width": 15.0,
+    "shape": "直线",
+    "from": "C3.1",
+    "to": "U1.16",
+    "lengthMil": 59.3,
+    "points": [
+     [
+      188.1,
+      718
+     ],
+     [
+      247.4,
+      718
+     ]
+    ],
+    "trunk": false
+   },
+   {
+    "net": "5V",
+    "layer": 1,
+    "width": 15.0,
+    "shape": "直线",
+    "from": "H1.1",
+    "to": "LED1.1",
+    "lengthMil": 87.2,
+    "points": [
+     [
+      172.4,
+      107.9
+     ],
+     [
+      172.4,
+      195.1
+     ]
+    ],
+    "trunk": false
+   },
+   {
+    "net": "CC1",
+    "layer": 1,
+    "width": 8.0,
+    "shape": "直线",
+    "from": "J1.A5",
+    "to": "R1.1",
+    "lengthMil": 77.2,
+    "points": [
+     [
+      859.4,
+      442.6
+     ],
+     [
+      782.2,
+      442.6
+     ]
+    ],
+    "trunk": false
+   },
+   {
+    "net": "V3",
+    "layer": 1,
+    "width": 8.0,
+    "shape": "直线",
+    "from": "C2.1",
+    "to": "U1.4",
+    "lengthMil": 82.2,
+    "points": [
+     [
+      397.4,
+      409.6
+     ],
+     [
+      397.4,
+      491.8
+     ]
+    ],
+    "trunk": false
+   },
+   {
+    "net": "RXD",
+    "layer": 1,
+    "width": 8.0,
+    "shape": "直线",
+    "from": "H1.3",
+    "to": "U1.3",
+    "lengthMil": 383.9,
+    "points": [
+     [
+      347.4,
+      107.9
+     ],
+     [
+      347.4,
+      491.8
+     ]
+    ],
+    "trunk": false
+   },
+   {
+    "net": "TXD",
+    "layer": 1,
+    "width": 8.0,
+    "shape": "直线",
+    "from": "H1.2",
+    "to": "U1.2",
+    "lengthMil": 383.9,
+    "points": [
+     [
+      297.4,
+      107.9
+     ],
+     [
+      297.4,
+      491.8
+     ]
+    ],
+    "trunk": false
+   },
+   {
+    "net": "$1N542",
+    "layer": 1,
+    "width": 8.0,
+    "shape": "倒角 L",
+    "from": "LED1.2",
+    "to": "R3.1",
+    "lengthMil": 155.5,
+    "points": [
+     [
+      172.4,
+      254.1
+     ],
+     [
+      102.4,
+      254.1
+     ],
+     [
+      82.4,
+      234.1
+     ],
+     [
+      82.4,
+      176.9
+     ]
+    ],
+    "trunk": false
+   }
+  ],
+  "left": [
+   {
+    "net": "$1N521",
+    "from": "J1.B5",
+    "to": "R2.1",
+    "lengthMm": 2.48,
+    "reason": "靠近 无网络 焊盘",
+    "trunk": false
+   },
+   {
+    "net": "5V",
+    "from": "C3.1",
+    "to": "LED1.1",
+    "lengthMm": 13.29,
+    "reason": "超出直连长度",
+    "trunk": false
+   },
+   {
+    "net": "5V",
+    "from": "C1.1",
+    "to": "U1.16",
+    "lengthMm": 13.62,
+    "reason": "超出直连长度",
+    "trunk": false
+   },
+   {
+    "net": "USB_DN",
+    "from": "J1.A7",
+    "to": "J1.B7",
+    "lengthMm": 1.0,
+    "reason": "靠近 USB_DP 焊盘",
+    "trunk": false
+   },
+   {
+    "net": "USB_DN",
+    "from": "J1.A7",
+    "to": "U1.6",
+    "lengthMm": 9.2,
+    "reason": "靠近 无网络 焊盘",
+    "trunk": false
+   },
+   {
+    "net": "USB_DP",
+    "from": "J1.A6",
+    "to": "J1.B6",
+    "lengthMm": 1.0,
+    "reason": "靠近 USB_DN 焊盘",
+    "trunk": false
+   },
+   {
+    "net": "USB_DP",
+    "from": "J1.A6",
+    "to": "U1.5",
+    "lengthMm": 10.47,
+    "reason": "靠近 USB_DN 焊盘",
+    "trunk": false
+   }
+  ],
+  "stats": {
+   "connections": 15,
+   "direct": 8,
+   "straight": 7,
+   "angled": 1,
+   "byShape": {
+    "直线": 7,
+    "倒角 L": 1
+   },
+   "toEngine": 7
+  },
+  "rules": {
+   "clearMil": 8.0,
+   "edgeMil": 11.8,
+   "maxStraightMm": 20.0,
+   "diagLimitMm": 1.0,
+   "maxAngledMm": 8.0,
+   "neckMm": 5.0
+  }
+ },
+ "groundVias": {
+  "net": "GND",
+  "vias": [
+   {
+    "ref": "C1",
+    "pin": "2",
+    "x": 640.86,
+    "y": 586.3,
+    "fromX": 688.3,
+    "fromY": 586.3
+   },
+   {
+    "ref": "C2",
+    "pin": "2",
+    "x": 397.4,
+    "y": 347.06,
+    "fromX": 397.4,
+    "fromY": 376.6
+   },
+   {
+    "ref": "C3",
+    "pin": "2",
+    "x": 188.1,
+    "y": 655.46,
+    "fromX": 188.1,
+    "fromY": 685
+   },
+   {
+    "ref": "J1",
+    "pin": "A1B12",
+    "x": 804.12,
+    "y": 365.8,
+    "fromX": 859.4,
+    "fromY": 365.8
+   },
+   {
+    "ref": "R1",
+    "pin": "2",
+    "x": 717.36,
+    "y": 442.6,
+    "fromX": 748.2,
+    "fromY": 442.6
+   },
+   {
+    "ref": "R2",
+    "pin": "2",
+    "x": 717.36,
+    "y": 500.7,
+    "fromX": 748.2,
+    "fromY": 500.7
+   },
+   {
+    "ref": "R3",
+    "pin": "2",
+    "x": 82.4,
+    "y": 112.06,
+    "fromX": 82.4,
+    "fromY": 142.9
+   },
+   {
+    "ref": "U1",
+    "pin": "1",
+    "x": 247.4,
+    "y": 545.84,
+    "fromX": 247.4,
+    "fromY": 491.8
+   }
+  ],
+  "skipped": [
+   "J1.B1A12"
+  ],
+  "holeMil": 11.81,
+  "diameterMil": 23.62,
+  "trackMil": 11.81
+ },
+ "pours": {
+  "pours": [
+   {
+    "net": "GND",
+    "layer": 2,
+    "rect": [
+     12,
+     12,
+     1149.4,
+     814.8
+    ],
+    "priority": 9,
+    "role": "主地平面（底层整板）"
+   },
+   {
+    "net": "GND",
+    "layer": 1,
+    "rect": [
+     12,
+     12,
+     1149.4,
+     814.8
+    ],
+    "priority": 9,
+    "role": "顶层空余处铺地"
+   }
+  ],
+  "regions": {},
+  "notes": [
+   "没有电源需要铺铜（无散热、无 ≥ 1 A 大电流、规格未指定），电源全部走线"
+  ],
+  "splitPower": false,
+  "domains": {},
+  "thermal": []
+ },
+ "powerByPour": [],
+ "engine": {
+  "kind": "ultra",
+  "config": {
+   "layers": [
+    {
+     "id": 1,
+     "use": "signal",
+     "dir": "H",
+     "bias": 2
+    },
+    {
+     "id": 2,
+     "use": "signal",
+     "dir": "V",
+     "bias": 2
+    }
+   ],
+   "cost": {
+    "turn45": 2
+   },
+   "corner": {
+    "chamfer": 8
+   },
+   "classes": [
+    {
+     "name": "W15",
+     "nets": [
+      "5V"
+     ],
+     "width": 15.0,
+     "priority": 100
+    },
+    {
+     "name": "W8",
+     "nets": [
+      "$1N521",
+      "$1N542",
+      "CC1",
+      "RXD",
+      "TXD",
+      "USB_DN",
+      "USB_DP",
+      "V3"
+     ],
+     "width": 8.0,
+     "priority": 99
+    }
+   ],
+   "skipNets": [
+    "GND"
+   ],
+   "keepExisting": true
+  }
+ },
+ "fallbackEngine": null,
+ "powerTree": {
+  "rails": {
+   "5V": {
+    "voltage": 5.0,
+    "source": [
+     "J1"
+    ],
+    "regulatorsFed": [],
+    "loads": [
+     "H1",
+     "LED1",
+     "U1"
+    ],
+    "caps": [
+     "C1",
+     "C3"
+    ],
+    "currentMa": 100.0,
+    "typicalMa": 0.0,
+    "trunkMinWidthMil": 15.0,
+    "trunkCapacityMa": 381
+   }
+  },
+  "regulators": {},
+  "checks": [],
+  "trunk": [
+   [
+    "C1",
+    "1"
+   ],
+   [
+    "J1",
+    "A4B9"
+   ],
+   [
+    "J1",
+    "B4A9"
+   ]
+  ]
+ }
+}

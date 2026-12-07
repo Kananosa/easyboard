@@ -1,0 +1,262 @@
+"""原理图仿真（ngspice）：由设计规格与立创器件参数生成电源网络的 SPICE 模型，跑直流工作点并核对。
+
+不预置器件模型，全部从立创参数换算（取不到的参数在报告里写明假设）：
+  电阻：Value（如 5.1kΩ）、Power(Watts)            → R；核对功耗 ≤ 额定的 50 %
+  电容：Value、Voltage Rating                        → C（直流开路）；核对额定电压 ≥ 工作电压 × 1.5
+  发光二极管：Voltage - Forward(Vf) 范围、Forward Current → 二极管模型，取 Vf 中值在额定电流处拟合 IS（N = 2）；
+             引脚 1 为阳极、2 为阴极（与立创 LED 符号一致）；核对点亮电流在 1 mA ~ 额定电流之间
+  线性稳压器：Output Voltage、Voltage Dropout、Output Current → Vout = min(Vin − 压差, 额定输出)，输入电流 = 输出电流；
+             核对压差余量、输出电流 ≤ 额定、功耗与散热（见 design/power.py）
+  芯片：Current - Supply（如 CH340C 7 mA）→ 电源脚上的电流负载；没有该参数时按该路电源的 typicalMa / currentMa 分摊（偏保守）；
+        Voltage - Supply 范围 → 核对所接电源电压
+  来源连接器：按电源网络电压的电压源，串 0.1 Ω（线缆与接触电阻）
+  LED 支路的驱动引脚（经电阻接到 LED 的芯片引脚）按「点亮」建模：LED 阳极接电源时引脚输出低，否则输出高，内阻 25 Ω
+主地为 0 节点。只做直流工作点（电源侧核对）；信号与时序不在此范围。
+ngspice 查找顺序：环境变量 EASYBOARD_NGSPICE → ngspice_con（Windows 控制台版）→ ngspice → Windows 默认安装目录。
+"""
+from __future__ import annotations
+
+import math
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+from .design.pcb_place import CONNECTOR_PREFIX
+from .design.power import power_tree, voltage_of
+from .design.sch_layout import is_ground, is_power
+from .design.spec import DesignSpec
+
+UNIT = {"p": 1e-12, "n": 1e-9, "u": 1e-6, "µ": 1e-6, "μ": 1e-6, "m": 1e-3, "k": 1e3, "K": 1e3, "M": 1e6, "G": 1e9}
+VT = 0.02585
+DRIVE_R = 25.0
+SOURCE_R = 0.1
+
+
+def find_ngspice() -> str | None:
+    env = os.environ.get("EASYBOARD_NGSPICE")
+    if env and Path(env).exists():
+        return env
+    for name in ("ngspice_con", "ngspice"):
+        p = shutil.which(name)
+        if p:
+            return p
+    for p in (r"C:\Spice64\bin\ngspice_con.exe", r"C:\Program Files\Spice64\bin\ngspice_con.exe",
+              r"C:\Program Files\ngspice\bin\ngspice_con.exe"):
+        if Path(p).exists():
+            return p
+    return None
+
+
+def parse_values(s: str | None) -> list[float]:
+    """「5.1kΩ」→[5100]；「1.8V~2.4V」→[1.8, 2.4]；「1.1V@(800mA)」→[1.1, 0.8]；「62.5mW」→[0.0625]。"""
+    out = []
+    for num, pre in re.findall(r"(\d+(?:\.\d+)?)\s*([pnuµμmkKMG]?)(?=[ΩFVAWHz%]|$|\s|[~@()；;,])", str(s or "")):
+        out.append(float(num) * UNIT.get(pre, 1.0))
+    return out
+
+
+def _node(net: str, ground: str | None) -> str:
+    if not net or (ground and net == ground) or is_ground(net):
+        return "0"
+    n = re.sub(r"[^0-9A-Za-z_]", "_", net).lower()
+    return n
+
+
+def build_model(spec: DesignSpec, parts: dict) -> dict:
+    """parts：立创 C 编号 → resolve_parts 结果（含 params）。返回 {netlist, prints, meta, assumptions}。"""
+    pins = spec.pins_by_ref()
+    lcsc = {p.ref: p.lcsc for p in spec.parts}
+    par = lambda r: (parts.get(lcsc[r]) or {}).get("params") or {}
+    ground = next((n for n in spec.nets if is_ground(n)), None)
+    tree = power_tree(spec)
+    rails = tree["rails"]
+    regs = tree["regulators"]
+    conn = lambda r: r.upper().startswith(CONNECTOR_PREFIX)
+    lines, meta, assumptions = [f"* EasyBoard 电源网络模型：{spec.name} / {spec.board_name or ''}"], {}, []
+    node = lambda net: _node(net, ground)
+    # 来源连接器
+    for n, r in sorted(rails.items()):
+        for s in r["source"]:
+            if conn(s) and r["voltage"]:
+                lines += [f"Vsrc_{s}_{node(n)} src_{node(n)} 0 DC {r['voltage']:g}", f"Rsrc_{s}_{node(n)} src_{node(n)} {node(n)} {SOURCE_R:g}"]
+                meta.setdefault("sources", []).append({"ref": s, "net": n, "vsrc": f"vsrc_{s}_{node(n)}".lower(), "v": r["voltage"]})
+    # 稳压器
+    for ref, g in sorted(regs.items()):
+        p = par(ref)
+        vout = (parse_values(p.get("Output Voltage")) or [voltage_of(g["out"], spec.net_props)])[0]
+        dropout = (parse_values(p.get("Voltage Dropout")) or [1.0])[0]
+        imax = (parse_values(p.get("Output Current")) or [None])[0]
+        if not p.get("Voltage Dropout"):
+            assumptions.append(f"{ref} 没有压差参数，按 1.0 V")
+        i_, o_ = node(g["in"]), node(g["out"])
+        lines += [f"B{ref} {ref.lower()}_o 0 V = min(V({i_}) - {dropout:g}, {vout:g})",
+                  f"Vs{ref} {ref.lower()}_o {o_} 0", f"F{ref} {i_} 0 Vs{ref} 1"]
+        meta.setdefault("regulators", []).append({"ref": ref, "in": g["in"], "out": g["out"], "vout": vout, "dropout": dropout,
+                                                 "imax": imax, "vsense": f"vs{ref}".lower()})
+    # 二端无源器件与 LED
+    leds = []
+    for ref, ps in sorted(pins.items()):
+        if len(ps) != 2 or conn(ref):
+            continue
+        p = par(ref)
+        a, b = ps.get("1"), ps.get("2")
+        if a is None or b is None:
+            continue
+        val = parse_values(p.get("Value"))
+        if ref.upper().startswith("R") and val:
+            lines.append(f"R{ref} {node(a)} {node(b)} {val[0]:g}")
+            meta.setdefault("resistors", []).append({"ref": ref, "r": val[0], "pmax": (parse_values(p.get("Power(Watts)")) or [None])[0]})
+        elif ref.upper().startswith("C") and val:
+            lines.append(f"C{ref} {node(a)} {node(b)} {val[0]:g}")
+            meta.setdefault("caps", []).append({"ref": ref, "c": val[0], "vmax": (parse_values(p.get("Voltage Rating")) or [None])[0],
+                                                "nets": [a, b]})
+        elif p.get("Voltage - Forward(Vf)"):
+            vf = parse_values(p.get("Voltage - Forward(Vf)"))
+            vf_mid = sum(vf) / len(vf) if vf else 2.0
+            i_rated = (parse_values(p.get("Forward Current")) or [0.02])[0]
+            is_ = i_rated / math.exp(vf_mid / (2 * VT))
+            lines += [f"D{ref} {node(a)} {node(b)} D{ref.lower()}", f".model D{ref.lower()} D(IS={is_:.3e} N=2)"]
+            leds.append(ref)
+            meta.setdefault("leds", []).append({"ref": ref, "vf": vf, "irated": i_rated, "pmax": (parse_values(p.get("Power(Watts)")) or [None])[0]})
+    # LED 支路的驱动引脚：从 LED 两端沿两端点网络经电阻走到芯片引脚
+    two_pin = {r for r, ps in pins.items() if len(ps) == 2}
+    for led in leds:
+        anode_net = pins[led].get("1")
+        for start_pin in ("1", "2"):
+            net, prev, seen = pins[led][start_pin], led, {led}
+            for _ in range(4):
+                if is_power(net) or is_ground(net):
+                    break
+                hits = [(r, k) for r, ps in pins.items() for k, v in ps.items() if v == net and r not in seen]
+                ic = [(r, k) for r, k in hits if r not in two_pin and not conn(r)]
+                if ic:
+                    r, k = ic[0]
+                    supply = next((v for v in pins[r].values() if is_power(v)), None)
+                    level = 0.0 if is_power(anode_net) else (voltage_of(supply, spec.net_props) or 3.3)
+                    lines += [f"Vdrv_{r}_{k} drv_{r.lower()}_{k} 0 DC {level:g}", f"Rdrv_{r}_{k} drv_{r.lower()}_{k} {node(net)} {DRIVE_R:g}"]
+                    assumptions.append(f"{r}.{k} 驱动 {led}：按点亮建模（输出{'低' if level == 0 else '高'}，内阻 {DRIVE_R:g} Ω）")
+                    break
+                nxt = [(r, k) for r, k in hits if r in two_pin]
+                if not nxt:
+                    break
+                r, k = nxt[0]
+                seen.add(r)
+                net = next(v for kk, v in pins[r].items() if kk != k)
+    # 芯片负载
+    for n, r in sorted(rails.items()):
+        ics = [x for x in r["loads"] if x not in two_pin and not conn(x) and x not in regs]
+        unknown = [x for x in ics if not parse_values(par(x).get("Current - Supply"))]
+        budget = r["typicalMa"] or r["currentMa"]
+        for x in ics:
+            known = parse_values(par(x).get("Current - Supply"))
+            i_ = known[0] if known else (budget / 1000 / len(unknown) if budget and unknown else 0)
+            if not known:
+                assumptions.append(f"{x} 没有供电电流参数，按 {n} 的{'持续' if r['typicalMa'] else '设计'}电流分摊 {i_ * 1000:.0f} mA（偏保守）")
+            lines.append(f"I{x}_{node(n)} {node(n)} 0 DC {i_:g}")
+            p = par(x)
+            meta.setdefault("ics", []).append({"ref": x, "net": n, "i": i_, "vrange": p.get("Voltage - Supply")})
+    nodes = sorted({node(n) for n in spec.nets} - {"0"})
+    prints = [f"v({x})" for x in nodes] + [f"i({s['vsrc']})" for s in meta.get("sources", [])] + \
+             [f"i({g['vsense']})" for g in meta.get("regulators", [])] + [f"@r{r['ref'].lower()}[i]" for r in meta.get("resistors", [])] + \
+             [f"@d{d['ref'].lower()}[id]" for d in meta.get("leds", [])]
+    lines += [".control", "op"] + [f"print {p}" for p in prints] + [".endc", ".end"]
+    return {"netlist": "\n".join(lines) + "\n", "meta": meta, "assumptions": assumptions, "nodes": {node(n): n for n in spec.nets}}
+
+
+def run_ngspice(cir: Path, exe: str | None = None, timeout: int = 60) -> dict:
+    exe = exe or find_ngspice()
+    if not exe:
+        return {"ok": False, "error": "没有找到 ngspice：macOS 用 brew install ngspice；Windows 安装 ngspice 后设置 EASYBOARD_NGSPICE 指向 ngspice_con.exe"}
+    r = subprocess.run([exe, "-b", str(cir)], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+    vals = {}
+    for line in (r.stdout or "").splitlines():
+        m = re.match(r"^\s*([@\w()#\[\].]+)\s*=\s*([-+0-9.eE]+)\s*$", line)
+        if m:
+            vals[m.group(1).lower()] = float(m.group(2))
+    return {"ok": r.returncode == 0 and bool(vals), "values": vals, "log": (r.stdout or "") + (r.stderr or ""), "exe": exe}
+
+
+def check(model: dict, vals: dict, spec: DesignSpec) -> list[dict]:
+    """核对：电源电压、稳压器余量 / 电流 / 功耗、LED 电流、电阻功耗、电容耐压、芯片供电范围。"""
+    out = []
+    add = lambda ok, item, msg: out.append({"ok": ok, "item": item, "message": msg})
+    m, nodes = model["meta"], model["nodes"]
+    v = lambda net: vals.get(f"v({_node(net, None)})")
+    tree = power_tree(spec)
+    for n, r in tree["rails"].items():
+        got = v(n)
+        if got is None or not r["voltage"]:
+            continue
+        err = (got - r["voltage"]) / r["voltage"]
+        add(abs(err) <= 0.05, f"电源 {n}", f"{got:.3f} V（标称 {r['voltage']:g} V，偏差 {err * 100:+.1f} %，允许 ±5 %）")
+    for g in m.get("regulators", []):
+        vin, vout = v(g["in"]), v(g["out"])
+        i = vals.get(f"i({g['vsense']})", 0)
+        if vin is None or vout is None:
+            continue
+        head = vin - vout
+        add(head >= g["dropout"] - 1e-6 and vout >= g["vout"] * 0.98, f"{g['ref']} 压差余量", f"Vin {vin:.2f} V − Vout {vout:.2f} V = {head:.2f} V（手册压差 {g['dropout']:g} V）")
+        if g["imax"]:
+            add(i <= g["imax"], f"{g['ref']} 输出电流", f"{i * 1000:.1f} mA（额定 {g['imax'] * 1000:.0f} mA）")
+        add(True, f"{g['ref']} 功耗", f"{head * i:.3f} W（是否需要散热铺铜见布线步骤的电源策略）")
+    for d in m.get("leds", []):
+        i = vals.get(f"@d{d['ref'].lower()}[id]")
+        if i is None:
+            continue
+        ok = 1e-3 <= i <= d["irated"]
+        add(ok, f"{d['ref']} 电流", f"{i * 1000:.2f} mA（建议 1 mA ~ 额定 {d['irated'] * 1000:.0f} mA）")
+    for r_ in m.get("resistors", []):
+        i = vals.get(f"@r{r_['ref'].lower()}[i]")
+        if i is None or not r_["pmax"]:
+            continue
+        pw = i * i * r_["r"]
+        add(pw <= 0.5 * r_["pmax"], f"{r_['ref']} 功耗", f"{pw * 1000:.2f} mW（额定 {r_['pmax'] * 1000:g} mW，按 50 % 降额）")
+    for c in m.get("caps", []):
+        vs = [abs(v(n) or 0) for n in c["nets"] if not is_ground(n)]
+        if not vs or not c["vmax"] or max(vs) < 1e-3:  # 0 V：该网络未建模（如芯片内部稳压输出），不核对
+            continue
+        add(c["vmax"] >= 1.5 * max(vs), f"{c['ref']} 耐压", f"工作 {max(vs):.2f} V，额定 {c['vmax']:g} V（建议 ≥ 1.5 倍）")
+    for ic in m.get("ics", []):
+        rng = parse_values(ic.get("vrange"))
+        got = v(ic["net"])
+        if got is None or not rng:
+            continue
+        ok = (rng[0] * 0.97 <= got <= rng[-1] * 1.03) if len(rng) == 2 and "~" in str(ic["vrange"]) else any(abs(got - x) <= 0.1 * x for x in rng)
+        add(ok, f"{ic['ref']} 供电", f"{got:.2f} V（器件参数 {ic['vrange']}）")
+    return out
+
+
+def simulate(spec: DesignSpec, parts: dict, out_dir: Path) -> dict:
+    """生成模型、运行 ngspice、核对，并把 sim.cir / sim.log / sim.md 写入 out_dir。"""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    model = build_model(spec, parts)
+    cir = out_dir / "sim.cir"
+    cir.write_text(model["netlist"], encoding="utf-8")
+    r = run_ngspice(cir)
+    (out_dir / "sim.log").write_text(r.get("log", r.get("error", "")), encoding="utf-8")
+    if not r["ok"]:
+        return {"ok": False, "skipped": "error" in r and not r.get("log"), "error": r.get("error") or "ngspice 运行失败，见 sim.log", "checks": []}
+    checks = check(model, r["values"], spec)
+    md = ["# 电源网络仿真（ngspice 直流工作点）", "", f"引擎：{r['exe']}", ""]
+    md += [("- ✓ " if c["ok"] else "- ✗ ") + f"{c['item']}：{c['message']}" for c in checks]
+    md += ["", "## 建模假设", ""] + [f"- {a}" for a in model["assumptions"]] + ["", "模型见 sim.cir，ngspice 输出见 sim.log。"]
+    (out_dir / "sim.md").write_text("\n".join(md) + "\n", encoding="utf-8")
+    return {"ok": all(c["ok"] for c in checks), "checks": checks, "assumptions": model["assumptions"], "exe": r["exe"]}
+
+
+def brief(res: dict) -> list[str]:
+    """紧凑结果：电源、稳压器、LED 逐项；电阻 / 电容 / 供电只给通过数与不通过项。"""
+    if res.get("error"):
+        return [res["error"]]
+    out, groups = [], {}
+    for c in res["checks"]:
+        key = next((k for k in ("功耗", "耐压", "供电") if c["item"].endswith(k) and not c["item"].startswith("U")), None)
+        if key and c["ok"]:
+            groups.setdefault(key, 0)
+            groups[key] += 1
+            continue
+        out.append(("✓ " if c["ok"] else "✗ ") + f"{c['item']}：{c['message']}")
+    out += [f"✓ {k}核对 {n} 项通过" for k, n in groups.items()]
+    return out

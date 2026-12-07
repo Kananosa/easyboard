@@ -1,0 +1,119 @@
+"""直连布线（固定脚本）的单元测试：形状、间距、确定性、保留核对。"""
+import json
+import math
+import random
+import unittest
+from pathlib import Path
+
+from easyboard.design.direct_route import CLEAR, DIAG_LIMIT, pad_box, plan_direct, seg_rect, seg_seg, shapes, verify_kept
+from easyboard.design.netclass import net_props, pcb_net_props
+from easyboard.design.pcb_place import pads_from_plan, plan_pcb, MIL
+from easyboard.design.route_plan import load_footprints
+from easyboard.design.spec import DesignSpec
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def pad(num, x, y, net, w=20, h=20):
+    return {"num": num, "x": x, "y": y, "w": w, "h": h, "rot": 0, "net": net}
+
+
+def octilinear(pts):
+    for a, b in zip(pts, pts[1:]):
+        dx, dy = abs(b[0] - a[0]), abs(b[1] - a[1])
+        if not (dx < 1e-6 or dy < 1e-6 or abs(dx - dy) < 1e-3):
+            return False
+    return True
+
+
+class ShapeTest(unittest.TestCase):
+    def test_aligned_is_single_straight(self):
+        self.assertEqual(shapes((0, 0), (100, 0)), [("直线", [(0, 0), (100, 0)])])
+        self.assertEqual(shapes((0, 0), (0, -80))[0][0], "直线")
+
+    def test_near_aligned_ends_inside_pad(self):
+        # b 的焊盘铜皮覆盖 a 的水平线：直线从 a 中心出发，在 b 的铜皮内结束
+        box_a = (-10, -10, 10, 10)
+        box_b = (90, -6, 110, 14)
+        out = shapes((0, 0), (100, 4), box_a, box_b, 8)
+        self.assertEqual(out[0][0], "直线")
+        self.assertEqual(out[0][1], [(0, 0), (100, 0)])
+
+    def test_all_candidates_octilinear(self):
+        for b in [(100, 30), (-70, 200), (40, -40), (15, 90)]:
+            for name, pts in shapes((0, 0), b):
+                self.assertTrue(octilinear(pts), (b, name, pts))
+                self.assertEqual(pts[0], (0, 0))
+                self.assertEqual(pts[-1], b)
+
+    def test_geometry(self):
+        self.assertEqual(seg_seg((0, 0), (10, 10), (0, 10), (10, 0)), 0)
+        self.assertAlmostEqual(seg_seg((0, 0), (10, 0), (0, 5), (10, 5)), 5)
+        self.assertAlmostEqual(seg_rect((0, 0), (10, 0), (12, -1, 14, 1)), 2)
+
+
+class PlanTest(unittest.TestCase):
+    props = {"A": {"kind": "signal", "widthMil": 8}, "B": {"kind": "signal", "widthMil": 8}, "GND": {"kind": "ground"}}
+
+    def test_straight_when_clear(self):
+        pads = {"R1": {"pads": [pad("1", 100, 100, "A"), pad("2", 140, 100, "GND")]},
+                "U1": {"pads": [pad("1", 200, 100, "A"), pad("2", 200, 160, "B")]},
+                "R2": {"pads": [pad("1", 260, 160, "B"), pad("2", 300, 160, "GND")]}}
+        d = plan_direct(pads, (400, 300), self.props, "GND")
+        shapes_ = {(t["from"], t["to"]): t["shape"] for t in d["tracks"]}
+        self.assertEqual(shapes_, {("R2.1", "U1.2"): "直线"})  # R1.1→U1.1 被 R1.2(GND) 挡住
+        self.assertEqual(d["left"][0]["from"], "R1.1")
+
+    def test_blocked_goes_around_with_45(self):
+        pads = {"R1": {"pads": [pad("1", 100, 100, "A")]}, "U1": {"pads": [pad("1", 200, 130, "A")]},
+                "X1": {"pads": [pad("1", 150, 100, "B", 10, 10)]}}
+        d = plan_direct(pads, (400, 300), self.props, "GND")
+        t = d["tracks"][0]
+        self.assertNotEqual(t["shape"], "直线")
+        self.assertTrue(octilinear([tuple(p) for p in t["points"]]))
+
+    def test_deterministic_under_input_order(self):
+        spec = DesignSpec.load(ROOT / "examples/stm32-ldo/spec.json")
+        fps, direction = load_footprints(ROOT / "tests/fixtures/stm32-ldo.footprints.json")
+        plan = plan_pcb(spec, fps, (spec.board_mm[0] * MIL, spec.board_mm[1] * MIL), direction)
+        pads = pads_from_plan(fps, plan)
+        props = pcb_net_props(spec, pads, net_props(spec, 8))
+        ref = plan_direct(pads, tuple(plan["boardMil"]), props, "GND")
+        keys = list(pads)
+        random.Random(1).shuffle(keys)
+        shuffled = {k: {**pads[k], "pads": list(reversed(pads[k]["pads"]))} for k in keys}
+        again = plan_direct(shuffled, tuple(plan["boardMil"]), props, "GND")
+        self.assertEqual(json.dumps(ref, sort_keys=True), json.dumps(again, sort_keys=True))
+
+    def test_fixture_tracks_keep_clearance(self):
+        """直连走线之间、走线与其他网络焊盘之间都满足间距；不出现长斜线。"""
+        for name in ("stm32-min", "stm32-ldo"):
+            spec = DesignSpec.load(ROOT / f"examples/{name}/spec.json")
+            fps, direction = load_footprints(ROOT / f"tests/fixtures/{name}.footprints.json")
+            plan = plan_pcb(spec, fps, (spec.board_mm[0] * MIL, spec.board_mm[1] * MIL), direction)
+            pads = pads_from_plan(fps, plan)
+            d = plan_direct(pads, tuple(plan["boardMil"]), pcb_net_props(spec, pads, net_props(spec, 8)), "GND")
+            segs = [(t["net"], tuple(a), tuple(b), t["width"]) for t in d["tracks"] for a, b in zip(t["points"], t["points"][1:])]
+            for i, (n1, a1, b1, w1) in enumerate(segs):
+                self.assertLessEqual(math.dist(a1, b1) if abs(a1[0] - b1[0]) > 0.5 and abs(a1[1] - b1[1]) > 0.5 else 0, DIAG_LIMIT + 1e-6)
+                for n2, a2, b2, w2 in segs[i + 1:]:
+                    if n1 != n2:
+                        self.assertGreaterEqual(seg_seg(a1, b1, a2, b2), CLEAR + (w1 + w2) / 2 - 1e-6, (name, n1, n2))
+                for c in pads.values():
+                    for p in c["pads"]:
+                        if p["net"] != n1:
+                            self.assertGreaterEqual(seg_rect(a1, b1, pad_box(p)), CLEAR + w1 / 2 - 1e-6, (name, n1, p))
+            self.assertGreaterEqual(d["stats"]["straight"], 7, name)
+
+
+class KeptTest(unittest.TestCase):
+    def test_split_segment_counts_as_kept(self):
+        tracks = [{"net": "A", "layer": 1, "from": "R1.1", "to": "U1.1", "points": [[0, 0], [100, 0]]}]
+        lines = [{"net": "A", "layer": 1, "x0": 0, "y0": 0, "x1": 60, "y1": 0},
+                 {"net": "A", "layer": 1, "x0": 100, "y0": 0, "x1": 60, "y1": 0}]
+        self.assertEqual(verify_kept(tracks, lines)["kept"], 1)
+        self.assertEqual(verify_kept(tracks, lines[:1])["missing"], ["A R1.1→U1.1 第 1 段"])
+
+
+if __name__ == "__main__":
+    unittest.main()

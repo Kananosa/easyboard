@@ -1,0 +1,37 @@
+// 只读：打开 PCB，读回各器件焊盘绝对坐标、板框范围、已有过孔与走线（mil）。args: { pcbUuid }
+// 焊盘尺寸：矩形 / 椭圆等为 [形状, 宽, 高]；多边形焊盘为 [形状, 点列]（板坐标，已含旋转），取外接框且旋转记 0
+const padWH = (s, rot) => {
+  if (Array.isArray(s) && Array.isArray(s[1])) {
+    const n = s[1].filter((v) => typeof v === 'number'); const xs = n.filter((_, i) => i % 2 === 0); const ys = n.filter((_, i) => i % 2 === 1);
+    return { w: +(Math.max(...xs) - Math.min(...xs)).toFixed(3), h: +(Math.max(...ys) - Math.min(...ys)).toFixed(3), rot: 0, poly: true };
+  }
+  return { w: s[1], h: s[2], rot: rot || 0 };
+};
+const arr = (v) => (Array.isArray(v) ? v : typeof v === 'string' && v ? JSON.parse(v) : null);
+const st = (o, k) => (typeof o['getState_' + k] === 'function' ? o['getState_' + k]() : undefined);
+const tab = await eda.dmt_EditorControl.openDocument(__CLI__.args.pcbUuid);
+if (tab) { try { await eda.dmt_EditorControl.activateDocument(tab); } catch (e) { /* 激活失败时仍按 UUID 等待 */ } } // 懒加载标签页须激活后才加载
+if (!(await eda.dmt_EditorControl.waitForDocumentReady(tab || __CLI__.args.pcbUuid, 20000))) {
+  throw new Error('PCB 文档未能加载（状态 ' + (await eda.dmt_EditorControl.getDocumentReadyState(__CLI__.args.pcbUuid)) +
+    '）。常见原因：该 PCB 正在另一个编辑器窗口中打开，同一文档不能在两个窗口同时加载；请在其他窗口关闭该 PCB 标签页后重试');
+}
+const pads = {};
+for (const c of await eda.pcb_PrimitiveComponent.getAll()) {
+  const list = await eda.pcb_PrimitiveComponent.getAllPinsByPrimitiveId(st(c, 'PrimitiveId'));
+  pads[st(c, 'Designator')] = { x: st(c, 'X'), y: st(c, 'Y'), rotation: st(c, 'Rotation'),
+    pads: list.map((q) => { const s = arr(st(q, 'Pad')) || [];
+      return { num: String(st(q, 'PadNumber')), x: st(q, 'X'), y: st(q, 'Y'), ...padWH(s, st(q, 'Rotation')), net: st(q, 'Net') || '', layer: st(q, 'Layer'), tht: st(q, 'Layer') === 12 }; }) };
+}
+let box = null;
+for (const pl of await eda.pcb_PrimitivePolyline.getAll()) {
+  if (st(pl, 'Layer') !== 11) continue;
+  const src = st(pl, 'Polygon'); const nums = (src && src.getSource ? src.getSource() : []).filter((v) => typeof v === 'number');
+  for (let i = 0; i + 1 < nums.length; i += 2) {
+    box = box || [nums[i], nums[i + 1], nums[i], nums[i + 1]];
+    box = [Math.min(box[0], nums[i]), Math.min(box[1], nums[i + 1]), Math.max(box[2], nums[i]), Math.max(box[3], nums[i + 1])];
+  }
+}
+const vias = (await eda.pcb_PrimitiveVia.getAll()).map((v) => ({ net: st(v, 'Net') || '', x: st(v, 'X'), y: st(v, 'Y'), d: st(v, 'Diameter') }));
+const lines = (await eda.pcb_PrimitiveLine.getAll()).filter((l) => st(l, 'Layer') === 1 || st(l, 'Layer') === 2).map((l) => ({
+  net: st(l, 'Net') || '', layer: st(l, 'Layer'), x0: st(l, 'StartX'), y0: st(l, 'StartY'), x1: st(l, 'EndX'), y1: st(l, 'EndY'), width: st(l, 'LineWidth') }));
+return { pads, outline: box, vias, lines };

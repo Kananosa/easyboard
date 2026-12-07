@@ -1,0 +1,46 @@
+"""布线风格：可选预设，不固定。规格 pcb.routing.style 或命令行 --route-style 指定，运行前与用户确认。
+
+每种风格给出编辑器布线引擎的参数；编辑器脚本 pcb_route.js 只负责执行。
+地网络（铺铜 + 过孔）始终不参与布线，见 design/ground.py。
+线宽单位 mil。
+"""
+from __future__ import annotations
+
+STYLES = {
+    "chamfer45": "（默认）直线加 45° 倒角：按层优先横 / 竖走，拐角处走 45°，避免整段长斜线",
+    "orthogonal": "直线加 90° 拐角：顶层优先横走、底层优先竖走，尽量少走斜线",
+    "free45": "自由 45° 走线：常规引擎，拐角 45°，不限定方向",
+    "free90": "自由 90° 走线：常规引擎，拐角 90°，不限定方向",
+}
+DEFAULT_STYLE = "chamfer45"  # 用户偏好 45°（2026-12-06）；仍须用户确认
+# 给用户选择时展示的影响说明，依据见 skills/easyboard/references/routing-guide.md（第 1.1 节）。
+# 所有风格都只作用于直连之后剩下的连接：靠在一起的器件已由固定脚本直线 / 45° 夹角直连，电源分域时电源由覆铜连通。
+IMPACT = {
+    "chamfer45": "规整，拐角 45°，最符合评审习惯；电气上与直角无可测差别。顶横底竖会多用过孔、底层竖线会切割地平面",
+    "orthogonal": "最规整、便于逐线检查，适合低速和直插板；过孔最多、走线最长（最多约长 41%），底层竖线把地切成条",
+    "free45": "走线最短、过孔最少，研究资料推荐作为默认；方向不固定，逐线审查略难，需清理自动布线产生的锐角",
+    "free90": "电气、制造、载流都没问题，但走线更长（最多约长 41%），外观像早期手工板，评审时容易被质疑",
+}
+
+
+def describe_styles() -> str:
+    return "\n".join(f"  {i} {k:11} {STYLES[k]}\n                影响：{IMPACT[k]}" for i, k in enumerate(STYLES, 1))
+
+
+def engine_params(style: str, skip_nets: list[str], classes: list[dict]) -> dict:
+    """classes：按线宽分组的网络类（design/netclass.width_classes）。常规引擎不接受线宽，线宽只在极速引擎生效。"""
+    if style not in STYLES:
+        raise ValueError(f"未知布线风格「{style}」，可选：{', '.join(STYLES)}")
+    if style in ("free45", "free90"):
+        return {"kind": "regular", "cornerStyle": 0 if style == "free45" else 1, "ignoreNets": skip_nets}
+    directional = {"orthogonal": {"bias": 4, "turn45": 20, "chamfer": 0},
+                   "chamfer45": {"bias": 2, "turn45": 2, "chamfer": 8}}[style]
+    return {"kind": "ultra", "config": {
+        "layers": [{"id": 1, "use": "signal", "dir": "H", "bias": directional["bias"]},
+                   {"id": 2, "use": "signal", "dir": "V", "bias": directional["bias"]}],
+        "cost": {"turn45": directional["turn45"]},
+        "corner": {"chamfer": directional["chamfer"]},
+        "classes": classes,
+        "skipNets": skip_nets,
+        "keepExisting": True,
+    }}

@@ -1,0 +1,572 @@
+"""easyboard 命令行。供人调试，也供 Agent Skill 和 API 运行器调用。"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from .design.spec import DesignSpec, SpecError
+from .eda.cli import EdaCli, EdaError, default_project_root
+
+
+def _print(obj) -> None:
+    print(json.dumps(obj, ensure_ascii=False, indent=1))
+
+
+def cmd_doctor(a) -> int:
+    cli = EdaCli.find(a.cli)
+    _print({"executable": cli.executable, "version": cli.version(), "doctor": cli.doctor(),
+            "mode": cli.run(["mode", "query"]), "projectRoot": str(default_project_root())})
+    return 0
+
+
+def cmd_window(a) -> int:
+    """编辑器在后台运行但没有窗口时（例如窗口都关了、CLI 服务仍在），新开一个编辑器窗口并置前。"""
+    cli = EdaCli.find(a.cli)
+    _print(cli.run(["activate", "--new-window", "true"]))
+    return 0
+
+
+def cmd_parts(a) -> int:
+    cli = EdaCli.find(a.cli)
+    with cli.session() as s:
+        r = s.invoke("resolve_parts", {"lcsc": a.lcsc})
+    if a.json:
+        _print(r)
+        return 0
+    bad = 0
+    for c in a.lcsc:
+        v = r.get(c) or {}
+        if "error" in v or not v:
+            bad += 1
+            print(f"{c}  ✗ {v.get('error', '未找到')}")
+            continue
+        cls = "基础库" if "Basic" in str(v.get("partClass")) else "扩展库"
+        desc = " ".join(str(v.get("description") or "").split())[:60]
+        print(f"{c}  {v.get('manufacturerPart')}  封装 {v.get('footprint')}  {cls}  {v.get('manufacturer')}  {desc}")
+    return 1 if bad else 0
+
+
+def _project_session(a):
+    cli = EdaCli.find(a.cli)
+    path = default_project_root() / a.project / f"{a.project}.eprj3"
+    if not path.exists():
+        raise SystemExit(f"工程不存在：{path}")
+    reuse = next((x["sessionId"] for x in cli.sessions() if x.get("status") == "alive" and x.get("path") == str(path)), None)
+    return cli.session(path=str(path), headless=True, keep_open=bool(reuse), reuse_id=reuse)
+
+
+def cmd_pins(a) -> int:
+    """符号引脚表（编号、名称、所在侧），写规格时查引脚号用。注意：规格的 pinNames 以数据手册为准，不要照抄符号。"""
+    cli = EdaCli.find(a.cli)
+    with cli.session() as s:
+        g = s.invoke("symbol_geometry", {"lcsc": a.lcsc}, 120000)
+    key = lambda q: (len(str(q["pinNumber"])), str(q["pinNumber"]))
+    for c in a.lcsc:
+        v = g.get(c) or {}
+        if "error" in v or "pins" not in v:
+            print(f"{c}  ✗ {v.get('error', '未找到符号')}")
+            continue
+        print(f"{c}  {len(v['pins'])} 脚：" + "  ".join(f"{q['pinNumber']}={q['pinName']}" for q in sorted(v["pins"], key=key)))
+    return 0
+
+
+def cmd_sim(a) -> int:
+    """电源网络仿真（ngspice 直流工作点）：模型由规格与立创器件参数生成，结果写入运行目录 sim/。"""
+    import json as _json
+    from datetime import datetime
+    from .sim import brief, find_ngspice, simulate
+    if not find_ngspice():
+        print("没有找到 ngspice：macOS 运行 brew install ngspice；Windows 安装 ngspice 后设置环境变量 EASYBOARD_NGSPICE 指向 ngspice_con.exe")
+        return 2
+    spec = DesignSpec.load(a.spec)
+    if a.parts:
+        parts = _json.loads(Path(a.parts).read_text(encoding="utf-8"))
+    else:
+        cli = EdaCli.find(a.cli)
+        with cli.session() as s:
+            parts = s.invoke("resolve_parts", {"lcsc": sorted({p.lcsc for p in spec.parts})})
+    out = Path(a.out) if a.out else Path(a.runs) / f"{datetime.now():%Y%m%d-%H%M%S}-{spec.name}-sim"
+    res = simulate(spec, parts, out)
+    (out / "parts.json").write_text(_json.dumps(parts, ensure_ascii=False, indent=1), encoding="utf-8")
+    for line in brief(res):
+        print(line)
+    for x in res.get("assumptions", []):
+        print(f"假设：{x}")
+    print(f"详情：{out / 'sim.md'}")
+    return 0 if res.get("ok") else 1
+
+
+def cmd_boards(a) -> int:
+    with _project_session(a) as s:
+        for b in s.invoke("list_boards", {}, 60000)["boards"]:
+            print(f"{b['name']}  原理图 {b['sch']}  PCB {b['pcb']}")
+    return 0
+
+
+def cmd_inspect(a) -> int:
+    """只读查看板子 PCB 现状：器件、走线、过孔、覆铜铜皮块数、DRC。"""
+    with _project_session(a) as s:
+        b = next((x for x in s.invoke("list_boards", {}, 60000)["boards"] if x["name"] == a.board), None)
+        if not b or not b.get("pcbUuid"):
+            print(f"工程 {a.project} 中没有带 PCB 的板子「{a.board}」")
+            return 2
+        r = s.invoke("pcb_inspect", {"pcbUuid": b["pcbUuid"]}, 180000)
+    if not r.get("ready"):
+        print(f"PCB 未能加载（{r.get('state')}）：{r.get('hint')}")
+        return 1
+    print(f"{a.board}：器件 {r['components']}，走线 {r['tracksByLayer']}，过孔 {r['viasByNet']}")
+    print(f"覆铜 {r['pours']}，铺出铜皮块数 {r['pourFills']}")
+    d = r["drc"]
+    print("DRC " + ("0 个错误" if not d.get("groups") and not d.get("error") else str(d.get("groups") or d.get("error"))))
+    return 0 if not d.get("groups") else 1
+
+
+def cmd_summary(a) -> int:
+    from .digest import digest, latest_run
+    run = Path(a.run) if a.run else latest_run(Path(a.runs), a.board)
+    if not run or not (run / "report.json").exists():
+        print("没有找到运行记录")
+        return 2
+    print(digest(run))
+    return 0
+
+
+def cmd_selftest(a) -> int:
+    """不连接编辑器的自检：单元与回归测试 + 示例规格检查。"""
+    import subprocess
+    from .design.lint import lint, summarize
+    root = Path(__file__).resolve().parents[1]
+    import os
+    r = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", str(root / "tests")], cwd=root, capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+    tail = (r.stderr or r.stdout).strip().splitlines()
+    print(f"测试：{tail[-3] if len(tail) >= 3 else ''} {tail[-1] if tail else ''}".strip())
+    if r.returncode:
+        print("\n".join(l for l in tail if l.startswith(("FAIL", "ERROR", "AssertionError")))[:1500])
+    bad = 0
+    for spec in sorted((root / "examples").glob("*/spec.json")):
+        items = lint(DesignSpec.load(spec))
+        bad += any(i["level"] == "error" for i in items)
+        print(f"规格检查 {spec.parent.name}：{summarize(items)}")
+    return 1 if r.returncode or bad else 0
+
+
+def cmd_golden(a) -> int:
+    """重新生成回归存档（规则有意修改后运行，并在提交说明里写明原因）。"""
+    import json as _json
+    from .design.route_plan import load_footprints, plan_offline
+    root = Path(__file__).resolve().parents[1]
+    for spec in sorted((root / "examples").glob("*/spec.json")):
+        name = spec.parent.name
+        fx = root / "tests" / "fixtures" / f"{name}.footprints.json"
+        if not fx.exists():
+            print(f"{name}：没有封装夹具 {fx.name}，跳过")
+            continue
+        fps, direction = load_footprints(fx)
+        out = plan_offline(DesignSpec.load(spec), fps, direction, "chamfer45", 8.0)
+        out.pop("pads")
+        dst = root / "tests" / "golden" / f"{name}.plan.json"
+        old = dst.read_text(encoding="utf-8") if dst.exists() else ""
+        new = _json.dumps(out, ensure_ascii=False, indent=1, sort_keys=True) + "\n"
+        dst.write_text(new, encoding="utf-8")
+        st = out["routing"]["direct"]["stats"]
+        print(f"{name}：{'未变' if old == new else '已更新'}；直连 {st['direct']}/{st['connections']}（直线 {st['straight']}）")
+    return 0
+
+
+def cmd_evidence(a) -> int:
+    """把每块示例板最近一次通过的运行结果拷到 docs/evidence/<板子>/（验收材料）。"""
+    import shutil
+    from .digest import latest_run
+    root = Path(__file__).resolve().parents[1]
+    runs = Path(a.runs)
+    names = ("report.md", "routing.md", "pcb_routed.png", "pcb_preview.png", "pcb_preview.md", "schematic_preview.md", "routing_plan.json",
+             "schematic.png", "sim/sim.md", "sim/sim.cir")
+    for spec in sorted((root / "examples").glob("*/spec.json")):
+        board = DesignSpec.load(spec).board_name
+        cand = sorted((p for p in runs.iterdir() if (p / "report.json").exists()), reverse=True) if runs.exists() else []
+        import json as _json
+        run = next((p for p in cand if (lambda r: r.get("ok") and board in (r.get("board"), (r.get("ids") or {}).get("boardName")))(
+            _json.loads((p / "report.json").read_text(encoding="utf-8")))), None)
+        if not run:
+            print(f"{board}：没有通过的运行记录")
+            continue
+        dst = root / "docs" / "evidence" / board
+        dst.mkdir(parents=True, exist_ok=True)
+        n = 0
+        for f in names:
+            if (run / f).exists():
+                shutil.copy2(run / f, dst / Path(f).name)
+                n += 1
+        # 公开材料里不带本机用户目录
+        home = str(Path.home())
+        for f in dst.iterdir():
+            if f.suffix in (".md", ".json", ".cir"):
+                t = f.read_text(encoding="utf-8")
+                if home in t:
+                    f.write_text(t.replace(home, "~"), encoding="utf-8")
+        print(f"{board}：{run.name} → docs/evidence/{board}（{n} 个文件）")
+    return 0
+
+
+DEFAULTS = {"target_existing": "new-board", "route_style": "chamfer45", "signal_width": 8.0}
+DEFAULTS_TEXT = ("默认方案：工程不存在时新建工程、已存在时在工程里新建板子（不动原有内容）；"
+                 "布线风格 chamfer45（直线 + 45° 倒角）；信号线宽 8 mil（电源线按电流计算）")
+
+
+def resolve_choices(a, spec: DesignSpec, exists: bool, need_target: bool = True) -> dict | int:
+    """决定运行目标、布线风格、信号线宽。命令行 > 规格 > 用户 / Agent 决定。
+    缺项时只问一次「自己决定还是交给 Agent 用默认方案」；被 Agent 调用且未给 --decide 时返回退出码 6。"""
+    target = getattr(a, "target", None)
+    style = a.route_style or spec.routing.get("style")
+    width = getattr(a, "signal_width", None) or spec.routing.get("signalWidthMil")
+    route = not getattr(a, "no_route", False)
+    missing = [k for k, v in (("运行目标", target if (exists and need_target) else "x"),
+                              ("布线风格", style if route else "x"), ("信号线宽", width)) if not v]
+    decide = getattr(a, "decide", None)
+    if missing and not decide:
+        q = f"以下设置尚未指定：{'、'.join(missing)}。要自己决定，还是交给 Agent 用默认方案？\n{DEFAULTS_TEXT}"
+        if sys.stdin.isatty():
+            print(q)
+            decide = "user" if input("输入 y 自己选；直接回车交给 Agent：").strip().lower() in ("y", "yes", "是") else "agent"
+        else:
+            print(q + "\n由 Agent 调用时：先这样问用户一次。用户交给 Agent → 加 --decide agent；"
+                  "用户自己选 → 逐项询问后用 --target / --route-style / --signal-width 传入（或加 --decide user 在终端里选）。",
+                  file=sys.stderr)
+            return 6
+    if decide == "agent":
+        target = target or ("new-board" if exists else "new-project")
+        style = style or DEFAULTS["route_style"]
+        width = width or DEFAULTS["signal_width"]
+    else:
+        if exists and need_target and not target:
+            choices = {"1": "new-project", "2": "new-board", "3": "modify"}
+            msg = (f"工程「{spec.name}」已存在。请选择：\n  1 new-project  新建工程（需换一个 project.name）\n"
+                   "  2 new-board    在该工程里新建一块板子（原有板子保留）\n  3 modify       原位修改该工程中的板子")
+            if not sys.stdin.isatty():
+                print(msg, file=sys.stderr)
+                return 4
+            print(msg)
+            target = choices.get(input("输入 1/2/3：").strip())
+            if not target:
+                return 4
+        if route and not style:
+            style = ask_route_style(None)
+            if not style:
+                return 5
+        if not width:
+            if not sys.stdin.isatty():
+                print("请选择信号线宽：8 或 10 mil（最低 8）", file=sys.stderr)
+                return 6
+            pick = input("信号线宽：输入 8 或 10（最低 8，直接回车用 8）：").strip()
+            width = float(pick) if pick else DEFAULTS["signal_width"]
+    if style:
+        style = ask_route_style(style)  # 校验名称
+        if not style:
+            return 5
+    if float(width) < 8:
+        print(f"信号线宽 {width} mil 低于最低 8 mil", file=sys.stderr)
+        return 2
+    return {"target": target or "new-project", "style": style, "width": float(width), "decide": decide or "user"}
+
+
+def cmd_build(a) -> int:
+    from .pipeline import RunLog
+    RunLog.VERBOSE = bool(getattr(a, "verbose", False))
+    from .pipeline import build
+    spec = DesignSpec.load(a.spec)
+    if a.project:
+        spec = DesignSpec.from_dict({**json.loads(Path(a.spec).read_text(encoding="utf-8")),
+                                     "project": {"name": a.project, "description": spec.description}})
+    if getattr(a, "power_pour", None):
+        spec.power = {**spec.power, "pour": a.power_pour}
+    root = default_project_root()
+    exists = bool(root and (root / spec.name / f"{spec.name}.eprj3").exists())
+    ch = resolve_choices(a, spec, exists)
+    if isinstance(ch, int):
+        return ch
+    print(f"运行设置（{'Agent 默认方案' if ch['decide'] == 'agent' else '用户指定'}）：目标 {ch['target']}，"
+          f"布线风格 {ch['style'] if not a.no_route else '不布线'}，信号线宽 {ch['width']:g} mil")
+    if ch["target"] == "modify":  # 原位修改：原理图重画、PCB 重建覆铜并按新线宽重布信号线
+        from .pipeline import modify
+        report = modify(spec, EdaCli.find(a.cli), Path(a.runs), show=a.show, route_style=ch["style"], signal_width=ch["width"],
+                        relayout=a.relayout)
+    else:
+        report = build(spec, EdaCli.find(a.cli), Path(a.runs), show=a.show, keep_open=a.keep_open, pcb_mode=a.pcb,
+                       route=not a.no_route, target_mode=ch["target"], route_style=ch["style"] or DEFAULTS["route_style"],
+                       signal_width=ch["width"])
+    from .digest import digest
+    print("\n" + digest(Path(report["runDir"])))
+    return 0 if report.get("ok") else 1
+
+
+def cmd_lint(a) -> int:
+    from .design.lint import lint, summarize
+    items = lint(DesignSpec.load(a.spec))
+    for i in items:
+        print(f"[{i['level']:5}] {i['code']} {i['message']}")
+    print(summarize(items))
+    return 1 if any(i["level"] == "error" for i in items) else 0
+
+
+def cmd_plan(a) -> int:
+    """离线：规格 + 封装焊盘 → 排布与完整布线计划（不连接编辑器）。用于复现、比对不同模型写的规格、回归测试。"""
+    import json
+    from .design.route_plan import load_footprints, plan_offline
+    spec = DesignSpec.load(a.spec)
+    fps, direction = load_footprints(a.footprints)
+    out = plan_offline(spec, fps, direction, a.route_style, a.signal_width)
+    if not a.with_pads:
+        out.pop("pads")
+    text = json.dumps(out, ensure_ascii=False, indent=1, sort_keys=True)
+    if a.out:
+        Path(a.out).write_text(text + "\n", encoding="utf-8")
+        st = out["routing"]["direct"]["stats"]
+        print(f"已写入 {a.out}：器件 {len(out['placement']['placements'])}，直连 {st['direct']}/{st['connections']}"
+              f"（直线 {st['straight']}），地过孔 {len(out['routing']['groundVias']['vias'])}，铺铜 {len(out['pours']['pours'])} 块")
+    else:
+        print(text)
+    return 0
+
+
+def cmd_verify_netlist(a) -> int:
+    from .verify.netlist import verify_netlist
+    netlist = json.loads(Path(a.netlist).read_text(encoding="utf-8"))
+    r = verify_netlist(netlist, DesignSpec.load(a.spec))
+    _print(r)
+    return 0 if r["ok"] else 1
+
+
+def cmd_skills_list(a) -> int:
+    from .skills_install import HOST_DIRS, bundled, host_dir
+    _print({"bundled": [{"name": s["name"], "thirdParty": s["thirdParty"], "problems": s["problems"],
+                         "source": str(s["source"])} for s in bundled()],
+            "hosts": {h: {"user": str(host_dir(h)), "project": HOST_DIRS[h][1]} for h in HOST_DIRS}})
+    return 0
+
+
+def cmd_skills_validate(a) -> int:
+    from .skills_install import bundled, validate
+    items = [(Path(p), validate(Path(p))) for p in a.paths] if a.paths else [(s["source"], s["problems"]) for s in bundled()]
+    for path, problems in items:
+        print(f"{'✓' if not problems else '✗'} {path}" + ("" if not problems else "\n    - " + "\n    - ".join(problems)))
+    return 0 if all(not p for _, p in items) else 1
+
+
+def cmd_skills_install(a) -> int:
+    from .skills_install import ALL_HOSTS, host_dir, install
+    if a.dest:
+        targets = [("custom", Path(a.dest).expanduser())]
+    else:
+        hosts = ALL_HOSTS if a.host == "all" else (a.host,)
+        proj = Path(a.project_dir).expanduser() if a.project_dir else None
+        targets = [(h, host_dir(h, a.scope, proj)) for h in hosts]
+    ok = True
+    for host, dest in targets:
+        print(f"== {host}: {dest}")
+        for r in install(dest, force=a.force, include_third_party=not a.no_third_party, dry_run=a.dry_run):
+            print(f"   {r['name']:28} {r['status']}")
+            ok = ok and not r["status"].startswith(("skipped", "dry-run: skipped"))
+    if a.host == "all" and not a.dest:
+        print("OpenCode 会读取以上两处目录，无需单独安装（单独安装用 --host opencode）。")
+    return 0 if ok else 1
+
+
+def ask_route_style(style: str | None) -> str | None:
+    """布线风格须由用户选择：已指定则校验；交互终端里列出各风格及影响让用户选；由 Agent 调用时返回 None（退出码 5）。"""
+    from .design.routing import STYLES, describe_styles
+    if style:
+        if style not in STYLES:
+            print(f"未知布线风格「{style}」，可选：{', '.join(STYLES)}", file=sys.stderr)
+            return None
+        return style
+    msg = "请选择布线风格（不同风格的影响见 skills/easyboard/references/routing-guide.md）：\n" + describe_styles()
+    if sys.stdin.isatty():
+        print(msg)
+        pick = input(f"输入 1–{len(STYLES)}：").strip()
+        keys = list(STYLES)
+        return keys[int(pick) - 1] if pick.isdigit() and 1 <= int(pick) <= len(keys) else None
+    print(msg + "\n未指定 --route-style（规格中也没有 pcb.routing.style）。由 Agent 调用时，请先向用户说明各风格的影响并确认，"
+          "再用 --route-style 重新运行。", file=sys.stderr)
+    return None
+
+
+def cmd_reroute(a) -> int:
+    """原位重新布线：只替换已有板子上非地网络的走线与过孔，器件位置、覆铜、地过孔不变。"""
+    from .design.routing import engine_params
+    from .verify.layout import summarize_pcb_drc
+    spec_for = DesignSpec.load(a.spec) if a.spec else DesignSpec.from_dict(
+        {"project": {"name": a.project}, "board": {"auto": True}, "parts": [{"ref": "X1", "lcsc": "C1"}], "nets": {}})
+    ch = resolve_choices(a, spec_for, exists=True, need_target=False)
+    if isinstance(ch, int):
+        return ch
+    style = ch["style"]
+    root = default_project_root()
+    path = root / a.project / f"{a.project}.eprj3"
+    if not path.exists():
+        print(f"工程不存在：{path}", file=sys.stderr)
+        return 2
+    cli = EdaCli.find(a.cli)
+    reuse = next((x["sessionId"] for x in cli.sessions() if x.get("status") == "alive" and x.get("path") == str(path)), None)
+    with cli.session(path=str(path), headless=not a.show, keep_open=a.show or bool(reuse), reuse_id=reuse) as sess:
+        info = sess.invoke("open_board_pcb", {"board": a.board}, 120000)
+        plan_stats = None
+        if a.spec:  # 有规格：按固定方案（直连 + 引擎）重布，与 build 相同
+            from .design.direct_route import shift
+            from .design.route_plan import plan_routing
+            pp = sess.invoke("pcb_pads", {"pcbUuid": info["pcbUuid"]}, 120000)
+            box = pp["outline"]
+            pads = {r_: {**c, "pads": [{**q, "x": q["x"] - box[0], "y": q["y"] - box[1]} for q in c["pads"]]} for r_, c in pp["pads"].items()}
+            lines = [{**l, "x0": l["x0"] - box[0], "y0": l["y0"] - box[1], "x1": l["x1"] - box[0], "y1": l["y1"] - box[1]}
+                     for l in pp["lines"] if l["net"] == a.ground]
+            vias = [{**v, "x": v["x"] - box[0], "y": v["y"] - box[1]} for v in pp["vias"] if v["net"] == a.ground]
+            rp = plan_routing(DesignSpec.load(a.spec), pads, (box[2] - box[0], box[3] - box[1]), style, ch["width"],
+                              make_ground=False, existing_lines=lines, existing_vias=vias)
+            shift(rp["direct"], box[0], box[1])
+            engine, tracks = rp["engine"], [{k: t[k] for k in ("net", "layer", "width", "points")} for t in rp["direct"]["tracks"]]
+            fallback = rp["fallbackEngine"]
+            plan_stats = rp["direct"]["stats"]
+        else:
+            print("未给 --spec：只按网络名推断地网络，所有连接交给布线引擎，线宽用引擎默认值", file=sys.stderr)
+            engine, tracks, fallback = engine_params(style, [a.ground], []), [], None
+        r = sess.invoke("pcb_route", {"pourNet": a.ground, "createGround": False, "clearSignal": True, "engine": engine,
+                                      "fallbackEngine": fallback, "tracks": tracks}, 420000)
+    drc = summarize_pcb_drc(r.get("drc"))
+    _print({"board": info, "style": style, "steps": [{k: x.get(k) for k in ("name", "ok", "ms", "error")} for x in r["steps"]],
+            "direct": plan_stats, "stats": r.get("stats"), "drc": drc, "saved": r.get("saved")})
+    return 0 if not (drc.get("byCategory") or {}) else 1
+
+
+def _utf8_console() -> None:
+    """Windows 控制台默认 GBK 等编码，打印 ✓、≈ 等字符会出错；统一改成 UTF-8（无法编码的字符替换）。"""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            if (stream.encoding or "").lower().replace("-", "") != "utf8":
+                stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
+
+def main(argv: list[str] | None = None) -> int:
+    _utf8_console()
+    ap = argparse.ArgumentParser(prog="easyboard", description="嘉立创 EDA 设计 Agent 工具")
+    ap.add_argument("--cli", help="嘉立创 EDA 可执行文件路径（默认自动查找）")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("doctor", help="检查客户端、CLI 连接和运行模式").set_defaults(fn=cmd_doctor)
+    sub.add_parser("window", help="编辑器在后台运行却没有窗口时，新开一个窗口并置前").set_defaults(fn=cmd_window)
+
+    p = sub.add_parser("parts", help="按立创 C 编号核对器件（每个料号一行）")
+    p.add_argument("lcsc", nargs="+")
+    p.add_argument("--json", action="store_true", help="输出完整参数")
+    p.set_defaults(fn=cmd_parts)
+
+    p = sub.add_parser("pins", help="查器件符号的引脚号与引脚名（写规格用；pinNames 以手册为准）")
+    p.add_argument("lcsc", nargs="+")
+    p.set_defaults(fn=cmd_pins)
+
+    p = sub.add_parser("sim", help="电源网络仿真（ngspice）：电压、稳压器余量与功耗、LED 电流、电阻功耗、电容耐压")
+    p.add_argument("spec")
+    p.add_argument("--parts", help="器件参数 JSON（tests/fixtures/*.parts.json 或运行目录里的 parts.json）；不给则从编辑器查询")
+    p.add_argument("--out", help="输出目录（默认 runs/<时间>-<工程>-sim）")
+    p.add_argument("--runs", default="runs")
+    p.set_defaults(fn=cmd_sim)
+
+    p = sub.add_parser("boards", help="列出工程中的板子")
+    p.add_argument("--project", required=True)
+    p.set_defaults(fn=cmd_boards)
+
+    p = sub.add_parser("inspect", help="只读查看板子 PCB 现状（走线、过孔、覆铜、DRC）")
+    p.add_argument("--project", required=True)
+    p.add_argument("--board", required=True)
+    p.set_defaults(fn=cmd_inspect)
+
+    p = sub.add_parser("summary", help="把运行结果压成十几行（默认最近一次运行）")
+    p.add_argument("run", nargs="?", help="运行目录")
+    p.add_argument("--board", help="取该板子最近一次运行")
+    p.add_argument("--runs", default="runs")
+    p.set_defaults(fn=cmd_summary)
+
+    sub.add_parser("selftest", help="不连接编辑器的自检：测试 + 示例规格检查").set_defaults(fn=cmd_selftest)
+    sub.add_parser("golden", help="重新生成回归存档（规则有意修改后）").set_defaults(fn=cmd_golden)
+    p = sub.add_parser("evidence", help="把各示例板最近一次通过的运行结果拷到 docs/evidence")
+    p.add_argument("--runs", default="runs")
+    p.set_defaults(fn=cmd_evidence)
+
+    p = sub.add_parser("build", help="按设计规格跑完整设计闭环")
+    p.add_argument("spec")
+    p.add_argument("--project", help="覆盖规格中的工程名（只能包含字母、数字和中划线）")
+    p.add_argument("--runs", default="runs", help="运行记录目录")
+    p.add_argument("--pcb", choices=["rules", "autolayout"], default="rules", help="PCB 排布：规则排布（默认）或编辑器自动布局（对照）")
+    p.add_argument("--no-route", action="store_true", help="不做覆铜与自动布线")
+    p.add_argument("--route-style", help="布线风格：chamfer45 / orthogonal / free45 / free90（不指定时按 --decide 决定）")
+    p.add_argument("--signal-width", type=float, help="信号线宽 mil，可选 8 或 10 等，最低 8（默认 8 或规格 pcb.routing.signalWidthMil）")
+    p.add_argument("--decide", choices=["user", "agent"], help="未指定的设置由谁决定：user 逐项选择，agent 用默认方案")
+    p.add_argument("--target", choices=["new-project", "new-board", "modify"],
+                   help="工程已存在时必须与用户确认：新建工程 / 在已有工程中新建板子 / 原位修改")
+    p.add_argument("--show", action="store_true", help="用可见窗口运行（默认隐藏窗口）")
+    p.add_argument("--keep-open", action="store_true", default=None, help="结束后保留编辑器窗口")
+    p.add_argument("--verbose", action="store_true", help="每步打印完整摘要（默认一行短摘要，完整内容在 report.md）")
+    p.add_argument("--power-pour", choices=("auto", "off"), help="电源铺铜策略：auto 按规则判断（默认）/ off 电源一律走线")
+    p.add_argument("--relayout", action="store_true", help="原位修改（--target modify）时重新排布 PCB：保留器件对象，重做板框、覆铜与布线")
+    p.set_defaults(fn=cmd_build)
+
+    p = sub.add_parser("plan", help="离线算出排布与布线计划（不连接编辑器），同样输入得到同样结果")
+    p.add_argument("spec")
+    p.add_argument("--footprints", required=True, help="封装焊盘：tests/fixtures/*.footprints.json 或运行目录 steps/*_pcb_prepare.json")
+    p.add_argument("--route-style", default="chamfer45")
+    p.add_argument("--signal-width", type=float, default=8.0)
+    p.add_argument("--out", help="写入文件（默认打印）")
+    p.add_argument("--with-pads", action="store_true", help="同时输出各焊盘绝对坐标")
+    p.set_defaults(fn=cmd_plan)
+
+    p = sub.add_parser("lint", help="检查设计规格的缺漏与不规范之处（不连接编辑器）")
+    p.add_argument("spec")
+    p.set_defaults(fn=cmd_lint)
+
+    p = sub.add_parser("verify-netlist", help="核对导出的网表与设计规格")
+    p.add_argument("netlist")
+    p.add_argument("spec")
+    p.set_defaults(fn=cmd_verify_netlist)
+
+    p = sub.add_parser("reroute", help="原位重新布线：只替换已有板子的信号走线，器件、覆铜、地过孔不变")
+    p.add_argument("--project", required=True, help="工程名（客户端默认工程目录下）")
+    p.add_argument("--board", required=True, help="板子名称")
+    p.add_argument("--route-style", help="布线风格（不指定时按 --decide 决定）")
+    p.add_argument("--signal-width", type=float, help="信号线宽 mil，最低 8")
+    p.add_argument("--decide", choices=["user", "agent"], help="未指定的设置由谁决定：user 逐项选择，agent 用默认方案")
+    p.add_argument("--spec", help="设计规格（用于识别电源网络以加宽线宽，可选）")
+    p.add_argument("--ground", default="GND", help="铺铜的地网络名，不参与布线")
+    p.add_argument("--show", action="store_true", help="用可见窗口运行")
+    p.set_defaults(fn=cmd_reroute)
+
+    sk = sub.add_parser("skills", help="列出或安装随包的 Agent Skill").add_subparsers(dest="skills_cmd", required=True)
+    sk.add_parser("list", help="列出随包 Skill 与支持的宿主").set_defaults(fn=cmd_skills_list)
+    p = sk.add_parser("validate", help="按 Agent Skills 通用约定检查 Skill 格式")
+    p.add_argument("paths", nargs="*", help="Skill 目录；省略时检查随包的全部 Skill")
+    p.set_defaults(fn=cmd_skills_validate)
+    p = sk.add_parser("install", help="安装到 Claude Code / Codex / OpenCode 的 skills 目录")
+    p.add_argument("--host", choices=["claude-code", "codex", "opencode", "all"], default="claude-code")
+    p.add_argument("--scope", choices=["user", "project"], default="user", help="用户级或项目级目录")
+    p.add_argument("--project-dir", help="--scope project 时的工程目录（默认当前目录）")
+    p.add_argument("--dest", help="自定义 skills 目录（其他 Agent 宿主用，忽略 --host/--scope）")
+    p.add_argument("--force", action="store_true", help="内容不同时先备份旧目录再覆盖")
+    p.add_argument("--no-third-party", action="store_true", help="只装本项目的 Skill")
+    p.add_argument("--dry-run", action="store_true", help="只显示将要执行的操作")
+    p.set_defaults(fn=cmd_skills_install)
+
+    a = ap.parse_args(argv)
+    try:
+        return a.fn(a)
+    except SpecError as e:
+        print(e, file=sys.stderr)
+        return 2
+    except EdaError as e:
+        print(f"EDA 错误 {e}", file=sys.stderr)
+        return 3
+
+
+if __name__ == "__main__":
+    sys.exit(main())

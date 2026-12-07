@@ -1,0 +1,103 @@
+"""地网络处理：顶 / 底层整板铺地，贴片地焊盘就近打过孔接到地平面，地网络不参与布线。
+
+只有需要单点（星形）连接的情况才用走线连地：例如混合信号电路的 AGND / DGND 分开、在稳压器回流点或
+采样电阻处单点相连；没有地平面的单面板。参考：
+- JLCPCB 星形接地指南 https://jlcpcb.com/blog/understanding-star-grounding-pcb-design-ultimate-guide
+- Altium：模数地是否用星形单点连接 https://resources.altium.com/p/how-to-use-a-star-point-for-analog-ground-digital-ground-connection
+- Cadence：多颗混合信号芯片时用单一地平面 https://resources.system-analysis.cadence.com/blog/msa2021-how-to-use-a-star-grounding-method-and-why-you-dont-need-it
+因此默认：主地网络（规格中第一个地网络）铺铜 + 过孔；其他地网络（如 AGND）仍按信号布线，由规格决定单点连接位置。
+单位 mil。
+"""
+from __future__ import annotations
+
+import math
+
+VIA_HOLE = 0.3 / 0.0254      # 孔径 0.3 mm
+VIA_DIA = 0.6 / 0.0254       # 外径 0.6 mm
+CLEAR = 0.2 / 0.0254         # 与其他焊盘的最小间距 0.2 mm
+TRACK = 0.3 / 0.0254         # 焊盘到过孔的短线宽 0.3 mm
+
+
+def _pad_box(p: dict) -> tuple[float, float, float, float]:
+    w, h = (p["w"], p["h"]) if round((p.get("rot") or 0) / 90) % 2 == 0 else (p["h"], p["w"])
+    return p["x"] - w / 2, p["y"] - h / 2, p["x"] + w / 2, p["y"] + h / 2
+
+
+def _pt_seg(p, a, b) -> float:
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    l2 = dx * dx + dy * dy
+    t = 0.0 if l2 == 0 else max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2))
+    return math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy))
+
+
+def _seg_dist(a, b, c, d) -> float:
+    cr = lambda o, p, q: (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0])
+    if cr(c, d, a) * cr(c, d, b) < 0 and cr(a, b, c) * cr(a, b, d) < 0:
+        return 0.0
+    return min(_pt_seg(a, c, d), _pt_seg(b, c, d), _pt_seg(c, a, b), _pt_seg(d, a, b))
+
+
+def plan_ground_vias(pads: dict, board_mil: tuple[float, float], net: str, edge_keepout: float = 0.5 / 0.0254,
+                     tracks: list[dict] | None = None, connectors: set[str] | None = None) -> dict:
+    """pads: 位号 → {x, y, pads: [{num, x, y, w, h, rot, net}]}（读回的绝对坐标）。
+    tracks：已规划的直连走线（direct_route），过孔与焊盘到过孔的短线都要避开。
+    connectors：连接器位号。连接器本体下常有开槽、外壳脚（如 Type-C），过孔不打进其焊盘外接框，
+    地焊盘的过孔朝离开连接器本体的方向（板内）打。
+    返回 {vias: [{ref, pin, x, y, fromX, fromY}], skipped: [...]}。通孔焊盘本身连通两层，不需要过孔。"""
+    segs = [((t["points"][i][0], t["points"][i][1]), (t["points"][i + 1][0], t["points"][i + 1][1]), t["width"] / 2)
+            for t in tracks or [] if t["net"] != net for i in range(len(t["points"]) - 1)]
+    boxes = [(_pad_box(p), f"{r}.{p['num']}") for r, c in pads.items() for p in c["pads"]]
+    connectors = connectors or set()
+    hulls = {r: (min(_pad_box(p)[0] for p in pads[r]["pads"]), min(_pad_box(p)[1] for p in pads[r]["pads"]),
+                 max(_pad_box(p)[2] for p in pads[r]["pads"]), max(_pad_box(p)[3] for p in pads[r]["pads"]))
+             for r in connectors if r in pads}
+    vias, skipped = [], []
+    w, h = board_mil
+    r_via = VIA_DIA / 2
+    for ref, c in pads.items():
+        for p in c["pads"]:
+            if p["net"] != net or p.get("tht"):
+                continue
+            box = _pad_box(p)
+            # 方向取水平或竖直。多引脚芯片（≥8 焊盘）向内打到芯片本体下方，不挡相邻引脚向外的出线；
+            # 两脚器件和连接器向外打。
+            ox, oy = p["x"] - c["x"], p["y"] - c["y"]
+            bw, bh = box[2] - box[0], box[3] - box[1]
+            cx_, cy_ = (sum(q["x"] for q in c["pads"]) / len(c["pads"]) - c.get("x", 0), sum(q["y"] for q in c["pads"]) / len(c["pads"]) - c.get("y", 0))
+            if ref in connectors:  # 连接器：沿焊盘长边、背离连接器焊盘中心（朝板内）
+                bw, bh = box[2] - box[0], box[3] - box[1]
+                axis = (1, 0) if bw >= bh else (0, 1)
+                rel = (p["x"] - c.get("x", 0) - cx_) * axis[0] + (p["y"] - c.get("y", 0) - cy_) * axis[1]
+                first = (axis[0] * (1 if rel >= 0 else -1), axis[1] * (1 if rel >= 0 else -1))
+            elif len(c["pads"]) >= 8:
+                axis = (1, 0) if bw >= bh else (0, 1)          # 沿焊盘长边
+                sign = -1 if (ox * axis[0] + oy * axis[1]) > 0 else 1  # 朝向芯片中心
+                first = (axis[0] * sign, axis[1] * sign)
+            else:
+                first = (1 if ox > 0 else -1, 0) if abs(ox) >= abs(oy) else (0, 1 if oy > 0 else -1)
+            dirs = [first] + [d for d in ((1, 0), (-1, 0), (0, 1), (0, -1)) if d != first]
+            done = False
+            for dx, dy in dirs:
+                ax = (box[2] - box[0]) / 2 * abs(dx) + (box[3] - box[1]) / 2 * abs(dy)
+                for extra in (CLEAR + r_via, CLEAR + r_via + 10, CLEAR + r_via + 20, CLEAR + r_via + 40):
+                    vx, vy = p["x"] + dx * (ax + extra), p["y"] + dy * (ax + extra)
+                    vb = (vx - r_via - CLEAR, vy - r_via - CLEAR, vx + r_via + CLEAR, vy + r_via + CLEAR)
+                    if vb[0] < edge_keepout or vb[1] < edge_keepout or vb[2] > w - edge_keepout or vb[3] > h - edge_keepout:
+                        continue
+                    hit = [n for b, n in boxes if n != f"{ref}.{p['num']}" and b[0] < vb[2] and vb[0] < b[2] and b[1] < vb[3] and vb[1] < b[3]]
+                    hit += [f"via@{v['ref']}.{v['pin']}" for v in vias if math.hypot(v["x"] - vx, v["y"] - vy) < VIA_DIA + CLEAR]
+                    hit += [f"hull@{r}" for r, hb in hulls.items() if hb[0] < vb[2] and vb[0] < hb[2] and hb[1] < vb[3] and vb[1] < hb[3]]
+                    hit += ["track" for a, b, hw in segs
+                            if _pt_seg((vx, vy), a, b) < r_via + CLEAR + hw or _seg_dist((p["x"], p["y"]), (vx, vy), a, b) < TRACK / 2 + CLEAR + hw]
+                    if not hit:
+                        vias.append({"ref": ref, "pin": p["num"], "x": round(vx, 2), "y": round(vy, 2),
+                                     "fromX": p["x"], "fromY": p["y"]})
+                        boxes.append((vb, f"via@{ref}.{p['num']}"))
+                        done = True
+                        break
+                if done:
+                    break
+            if not done:
+                skipped.append(f"{ref}.{p['num']}")
+    return {"net": net, "vias": vias, "skipped": skipped, "holeMil": round(VIA_HOLE, 2), "diameterMil": round(VIA_DIA, 2),
+            "trackMil": round(TRACK, 2)}

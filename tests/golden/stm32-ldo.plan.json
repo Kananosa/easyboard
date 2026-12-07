@@ -1,0 +1,784 @@
+{
+ "placement": {
+  "boardMil": [
+   787.4,
+   1653.5
+  ],
+  "decapPairs": {
+   "C1": {
+    "vdd": "9",
+    "vss": "8"
+   },
+   "C2": {
+    "vdd": "24",
+    "vss": "23"
+   },
+   "C3": {
+    "vdd": "36",
+    "vss": "35"
+   },
+   "C4": {
+    "vdd": "48",
+    "vss": "47"
+   }
+  },
+  "main": "U1",
+  "notes": [
+   "自动板框 20.0×42.0 mm（器件占用 16.5×38.9 mm，四周留边 1.5 mm）"
+  ],
+  "placements": [
+   {
+    "primitiveId": "fe0bb1d3fd08f736",
+    "ref": "U1",
+    "rotation": 0,
+    "rule": "P1 板子中央",
+    "x": 425.9,
+    "y": 1146.6
+   },
+   {
+    "primitiveId": "a8bc67258ba17a4c",
+    "ref": "C1",
+    "rotation": 180,
+    "rule": "P3 去耦 U1.9/8，对齐直连",
+    "x": 458.6,
+    "y": 901.4
+   },
+   {
+    "primitiveId": "0e8f632632e4dbc6",
+    "ref": "C2",
+    "rotation": 270,
+    "rule": "P3 去耦 U1.24/23，对齐直连",
+    "x": 671.1,
+    "y": 1238.4
+   },
+   {
+    "primitiveId": "6d060457382ab71c",
+    "ref": "C3",
+    "rotation": 0,
+    "rule": "P3 去耦 U1.36/35，对齐直连",
+    "x": 334.1,
+    "y": 1391.8
+   },
+   {
+    "primitiveId": "ca3be7fd24fccc4c",
+    "ref": "C4",
+    "rotation": 90,
+    "rule": "P3 去耦 U1.48/47，对齐直连",
+    "x": 180.7,
+    "y": 1054.8
+   },
+   {
+    "primitiveId": "7b8f669aa36480c0",
+    "ref": "R1",
+    "rotation": 180,
+    "rule": "P4 靠近 U1.44 外侧，对齐直连",
+    "x": 104.4,
+    "y": 1117.1
+   },
+   {
+    "primitiveId": "4c23f8f387f53caf",
+    "ref": "R2",
+    "rotation": 270,
+    "rule": "P4 靠近 U1.2 外侧，对齐直连",
+    "x": 337.3,
+    "y": 885.1
+   },
+   {
+    "primitiveId": "8f9749777f698bc9",
+    "ref": "LED1",
+    "rotation": 270,
+    "rule": "P5 接在 R2.2 外侧，对齐直连",
+    "x": 337.3,
+    "y": 771.4
+   },
+   {
+    "primitiveId": "0d1ff8677c5e21fb",
+    "ref": "U2",
+    "rotation": 270,
+    "rule": "P1b 稳压器：输入 ['5V'] 朝外、输出 ['3V3'] 朝 U1",
+    "x": 425.9,
+    "y": 429.0
+   },
+   {
+    "primitiveId": "2a02ce7ba46d9528",
+    "ref": "C5",
+    "rotation": 0,
+    "rule": "P3b 滤波电容，靠近 U2.3（5V），右侧，对齐直连",
+    "x": 644.1,
+    "y": 312.1
+   },
+   {
+    "primitiveId": "360154517ed39102",
+    "ref": "C6",
+    "rotation": 90,
+    "rule": "P3b 滤波电容，靠近 U2.4（3V3），上侧，对齐直连",
+    "x": 425.9,
+    "y": 698.0
+   },
+   {
+    "edge": "top",
+    "primitiveId": "b51f706936e9c990",
+    "ref": "H1",
+    "rotation": 0,
+    "rule": "P2 连接器靠top板边",
+    "x": 307.8,
+    "y": 1550.3
+   },
+   {
+    "edge": "bottom",
+    "primitiveId": "a48b122134c1888d",
+    "ref": "J1",
+    "rotation": 0,
+    "rule": "P2 连接器靠bottom板边",
+    "x": 560.6,
+    "y": 109.2
+   }
+  ]
+ },
+ "pours": {
+  "domains": {},
+  "notes": [
+   "U2 功耗 0.51 W（5→3.3 V，设计电流（未写 typicalMa，偏保守） 300 mA，环境 25 °C）：最小焊盘时结温约 94 °C，不超过 100 °C，不需要散热铺铜，电源走线",
+   "没有电源需要铺铜（无散热、无 ≥ 1 A 大电流、规格未指定），电源全部走线"
+  ],
+  "pours": [
+   {
+    "layer": 2,
+    "net": "GND",
+    "priority": 9,
+    "rect": [
+     12,
+     12,
+     775.4,
+     1641.5
+    ],
+    "role": "主地平面（底层整板）"
+   },
+   {
+    "layer": 1,
+    "net": "GND",
+    "priority": 9,
+    "rect": [
+     12,
+     12,
+     775.4,
+     1641.5
+    ],
+    "role": "顶层空余处铺地"
+   }
+  ],
+  "regions": {},
+  "splitPower": false,
+  "thermal": [
+   {
+    "ambientC": 25.0,
+    "currentBasis": "设计电流（未写 typicalMa，偏保守）",
+    "ioutMa": 300.0,
+    "pour": false,
+    "powerW": 0.51,
+    "ref": "U2",
+    "thetaNeed": 147.1,
+    "tjLimitC": 100.0,
+    "tjMinimalPad": 93.8,
+    "vin": 5.0,
+    "vout": 3.3
+   }
+  ]
+ },
+ "routing": {
+  "direct": {
+   "left": [
+    {
+     "from": "C1.1",
+     "lengthMm": 5.35,
+     "net": "3V3",
+     "reason": "各形状均有冲突或斜段过长",
+     "to": "LED1.1",
+     "trunk": false
+    },
+    {
+     "from": "H1.3",
+     "lengthMm": 7.91,
+     "net": "SWCLK",
+     "reason": "靠近 GND 焊盘",
+     "to": "U1.37",
+     "trunk": false
+    },
+    {
+     "from": "H1.2",
+     "lengthMm": 6.51,
+     "net": "SWDIO",
+     "reason": "靠近 3V3 焊盘",
+     "to": "U1.34",
+     "trunk": false
+    }
+   ],
+   "rules": {
+    "clearMil": 8.0,
+    "diagLimitMm": 1.0,
+    "edgeMil": 11.8,
+    "maxAngledMm": 8.0,
+    "maxStraightMm": 20.0,
+    "neckMm": 5.0
+   },
+   "stats": {
+    "angled": 3,
+    "byShape": {
+     "倒角 L": 3,
+     "直线": 11
+    },
+    "connections": 17,
+    "direct": 14,
+    "straight": 11,
+    "toEngine": 3
+   },
+   "tracks": [
+    {
+     "from": "C5.1",
+     "layer": 1,
+     "lengthMil": 88.2,
+     "net": "5V",
+     "points": [
+      [
+       604.7,
+       312.1
+      ],
+      [
+       516.5,
+       312.1
+      ]
+     ],
+     "shape": "直线",
+     "to": "U2.3",
+     "trunk": true,
+     "width": 20.0
+    },
+    {
+     "from": "C6.1",
+     "layer": 1,
+     "lengthMil": 112.7,
+     "net": "3V3",
+     "points": [
+      [
+       425.9,
+       658.6
+      ],
+      [
+       425.9,
+       545.9
+      ]
+     ],
+     "shape": "直线",
+     "to": "U2.4",
+     "trunk": true,
+     "width": 15.0
+    },
+    {
+     "from": "J1.1",
+     "layer": 1,
+     "lengthMil": 202.9,
+     "net": "5V",
+     "points": [
+      [
+       510.6,
+       109.2
+      ],
+      [
+       510.6,
+       312.1
+      ]
+     ],
+     "shape": "直线",
+     "to": "U2.3",
+     "trunk": true,
+     "width": 20.0
+    },
+    {
+     "from": "U2.2",
+     "layer": 1,
+     "lengthMil": 233.8,
+     "net": "3V3",
+     "points": [
+      [
+       425.9,
+       312.1
+      ],
+      [
+       425.9,
+       545.9
+      ]
+     ],
+     "shape": "直线",
+     "to": "U2.4",
+     "trunk": true,
+     "width": 40.0
+    },
+    {
+     "from": "C1.1",
+     "layer": 1,
+     "lengthMil": 77.9,
+     "net": "3V3",
+     "points": [
+      [
+       475.1,
+       901.4
+      ],
+      [
+       475.1,
+       979.3
+      ]
+     ],
+     "shape": "直线",
+     "to": "U1.9",
+     "trunk": false,
+     "width": 10.6
+    },
+    {
+     "from": "C2.1",
+     "layer": 1,
+     "lengthMil": 77.9,
+     "net": "3V3",
+     "points": [
+      [
+       671.1,
+       1254.9
+      ],
+      [
+       593.2,
+       1254.9
+      ]
+     ],
+     "shape": "直线",
+     "to": "U1.24",
+     "trunk": false,
+     "width": 10.6
+    },
+    {
+     "from": "C3.1",
+     "layer": 1,
+     "lengthMil": 77.9,
+     "net": "3V3",
+     "points": [
+      [
+       317.6,
+       1391.8
+      ],
+      [
+       317.6,
+       1313.9
+      ]
+     ],
+     "shape": "直线",
+     "to": "U1.36",
+     "trunk": false,
+     "width": 10.6
+    },
+    {
+     "from": "C4.1",
+     "layer": 1,
+     "lengthMil": 77.9,
+     "net": "3V3",
+     "points": [
+      [
+       180.7,
+       1038.3
+      ],
+      [
+       258.6,
+       1038.3
+      ]
+     ],
+     "shape": "直线",
+     "to": "U1.48",
+     "trunk": false,
+     "width": 10.6
+    },
+    {
+     "from": "LED1.2",
+     "layer": 1,
+     "lengthMil": 67.2,
+     "net": "$1N271",
+     "points": [
+      [
+       337.3,
+       800.9
+      ],
+      [
+       337.3,
+       868.1
+      ]
+     ],
+     "shape": "直线",
+     "to": "R2.2",
+     "trunk": false,
+     "width": 8.0
+    },
+    {
+     "from": "R2.1",
+     "layer": 1,
+     "lengthMil": 77.2,
+     "net": "LED",
+     "points": [
+      [
+       337.3,
+       902.1
+      ],
+      [
+       337.3,
+       979.3
+      ]
+     ],
+     "shape": "直线",
+     "to": "U1.2",
+     "trunk": false,
+     "width": 8.0
+    },
+    {
+     "from": "R1.1",
+     "layer": 1,
+     "lengthMil": 137.2,
+     "net": "$1N247",
+     "points": [
+      [
+       121.4,
+       1117.1
+      ],
+      [
+       258.6,
+       1117.1
+      ]
+     ],
+     "shape": "直线",
+     "to": "U1.44",
+     "trunk": false,
+     "width": 8.0
+    },
+    {
+     "from": "U1.1",
+     "layer": 1,
+     "lengthMil": 106.3,
+     "net": "3V3",
+     "points": [
+      [
+       317.6,
+       979.3
+      ],
+      [
+       278.6,
+       979.3
+      ],
+      [
+       258.6,
+       999.3
+      ],
+      [
+       258.6,
+       1038.3
+      ]
+     ],
+     "shape": "倒角 L",
+     "to": "U1.48",
+     "trunk": false,
+     "width": 10.6
+    },
+    {
+     "from": "C6.1",
+     "layer": 1,
+     "lengthMil": 160.2,
+     "net": "3V3",
+     "points": [
+      [
+       425.9,
+       658.6
+      ],
+      [
+       357.3,
+       658.6
+      ],
+      [
+       337.3,
+       678.6
+      ],
+      [
+       337.3,
+       741.9
+      ]
+     ],
+     "shape": "倒角 L",
+     "to": "LED1.1",
+     "trunk": false,
+     "width": 15.0
+    },
+    {
+     "from": "C3.1",
+     "layer": 1,
+     "lengthMil": 306.6,
+     "net": "3V3",
+     "points": [
+      [
+       317.6,
+       1391.8
+      ],
+      [
+       177.8,
+       1391.8
+      ],
+      [
+       157.8,
+       1411.8
+      ],
+      [
+       157.8,
+       1550.3
+      ]
+     ],
+     "shape": "倒角 L",
+     "to": "H1.1",
+     "trunk": false,
+     "width": 15.0
+    }
+   ]
+  },
+  "engine": {
+   "config": {
+    "classes": [
+     {
+      "name": "W20",
+      "nets": [
+       "5V"
+      ],
+      "priority": 100,
+      "width": 20.0
+     },
+     {
+      "name": "W15",
+      "nets": [
+       "3V3"
+      ],
+      "priority": 99,
+      "width": 15.0
+     },
+     {
+      "name": "W8",
+      "nets": [
+       "$1N247",
+       "$1N271",
+       "LED",
+       "SWCLK",
+       "SWDIO"
+      ],
+      "priority": 98,
+      "width": 8.0
+     }
+    ],
+    "corner": {
+     "chamfer": 8
+    },
+    "cost": {
+     "turn45": 2
+    },
+    "keepExisting": true,
+    "layers": [
+     {
+      "bias": 2,
+      "dir": "H",
+      "id": 1,
+      "use": "signal"
+     },
+     {
+      "bias": 2,
+      "dir": "V",
+      "id": 2,
+      "use": "signal"
+     }
+    ],
+    "skipNets": [
+     "GND"
+    ]
+   },
+   "kind": "ultra"
+  },
+  "fallbackEngine": null,
+  "groundNet": "GND",
+  "groundVias": {
+   "diameterMil": 23.62,
+   "holeMil": 11.81,
+   "net": "GND",
+   "skipped": [],
+   "trackMil": 11.81,
+   "vias": [
+    {
+     "fromX": 455.4,
+     "fromY": 979.3,
+     "pin": "8",
+     "ref": "U1",
+     "x": 455.4,
+     "y": 1028.54
+    },
+    {
+     "fromX": 593.2,
+     "fromY": 1235.2,
+     "pin": "23",
+     "ref": "U1",
+     "x": 533.96,
+     "y": 1235.2
+    },
+    {
+     "fromX": 337.3,
+     "fromY": 1313.9,
+     "pin": "35",
+     "ref": "U1",
+     "x": 337.3,
+     "y": 1264.66
+    },
+    {
+     "fromX": 258.6,
+     "fromY": 1058.0,
+     "pin": "47",
+     "ref": "U1",
+     "x": 307.84,
+     "y": 1058.0
+    },
+    {
+     "fromX": 442.1,
+     "fromY": 901.4,
+     "pin": "2",
+     "ref": "C1",
+     "x": 412.56,
+     "y": 901.4
+    },
+    {
+     "fromX": 671.1,
+     "fromY": 1221.9,
+     "pin": "2",
+     "ref": "C2",
+     "x": 671.1,
+     "y": 1192.36
+    },
+    {
+     "fromX": 350.6,
+     "fromY": 1391.8,
+     "pin": "2",
+     "ref": "C3",
+     "x": 380.14,
+     "y": 1391.8
+    },
+    {
+     "fromX": 180.7,
+     "fromY": 1071.3,
+     "pin": "2",
+     "ref": "C4",
+     "x": 150.36,
+     "y": 1071.3
+    },
+    {
+     "fromX": 87.4,
+     "fromY": 1117.1,
+     "pin": "2",
+     "ref": "R1",
+     "x": 56.56,
+     "y": 1117.1
+    },
+    {
+     "fromX": 335.4,
+     "fromY": 312.1,
+     "pin": "1",
+     "ref": "U2",
+     "x": 335.4,
+     "y": 243.21
+    },
+    {
+     "fromX": 683.5,
+     "fromY": 312.1,
+     "pin": "2",
+     "ref": "C5",
+     "x": 730.94,
+     "y": 312.1
+    },
+    {
+     "fromX": 425.9,
+     "fromY": 737.4,
+     "pin": "2",
+     "ref": "C6",
+     "x": 425.9,
+     "y": 784.84
+    }
+   ]
+  },
+  "powerByPour": [],
+  "signalWidthMil": 8.0,
+  "style": "chamfer45",
+  "widthClasses": [
+   {
+    "name": "W20",
+    "nets": [
+     "5V"
+    ],
+    "priority": 100,
+    "width": 20.0
+   },
+   {
+    "name": "W15",
+    "nets": [
+     "3V3"
+    ],
+    "priority": 99,
+    "width": 15.0
+   },
+   {
+    "name": "W8",
+    "nets": [
+     "$1N247",
+     "$1N271",
+     "LED",
+     "SWCLK",
+     "SWDIO"
+    ],
+    "priority": 98,
+    "width": 8.0
+   }
+  ]
+ },
+ "rules": [
+  {
+   "id": "P6a",
+   "ok": true,
+   "rule": "全部焊盘在板框内"
+  },
+  {
+   "id": "P6b",
+   "ok": true,
+   "rule": "器件焊盘区域互不重叠"
+  },
+  {
+   "id": "P3",
+   "ok": true,
+   "rule": "C1 电源焊盘到 U1.9 ≤ 3 mm"
+  },
+  {
+   "id": "P3",
+   "ok": true,
+   "rule": "C2 电源焊盘到 U1.24 ≤ 3 mm"
+  },
+  {
+   "id": "P3",
+   "ok": true,
+   "rule": "C3 电源焊盘到 U1.36 ≤ 3 mm"
+  },
+  {
+   "id": "P3",
+   "ok": true,
+   "rule": "C4 电源焊盘到 U1.48 ≤ 3 mm"
+  },
+  {
+   "id": "P2",
+   "ok": true,
+   "rule": "H1 靠top板边 ≤ 3 mm"
+  },
+  {
+   "id": "P2",
+   "ok": true,
+   "rule": "J1 靠bottom板边 ≤ 3 mm"
+  }
+ ]
+}

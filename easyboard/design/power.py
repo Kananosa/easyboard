@@ -1,0 +1,258 @@
+"""电源铺铜策略：是否铺、怎么铺。单位 mil（面积 mm²）。
+
+用户确定（2026-12-06）：电源分区不做成大块；AMS1117 这类小电流稳压器一般不需要大面积铺铜，要按策略判断。
+
+是否铺（按顺序判断，先满足的为准）：
+  0 总开关 pcb.power.pour（或命令行 --power-pour）：auto（默认，按下面规则）/ off（电源一律走线，只报告散热估算）。
+  1 规格逐网指定：netProps.<网>.pour 为 true / false 时照办。
+  2 E2 大电流：网络电流 ≥ 1 A（按 1 mm/A 需 ≥ 1 mm 线宽，走线不便）→ 沿该网络焊盘范围铺。
+  3 E1 散热（线性稳压器）：功耗 P = (Vin − Vout) × I，I 取持续电流 netProps.typicalMa（缺省用 currentMa，偏保守）。
+    只用最小焊盘时结温 Tj = Ta + P × 135 °C/W（SOT-223 标准焊盘）；Ta 默认 25 °C（桌面、敞开放置），结温上限默认 100 °C
+    （常见上限 125 °C 留 25 °C 余量），均可在 pcb.power 中改（如装进外壳写 ambientC: 40）。Tj 不超过上限 → 不铺，电源走线。
+怎么铺（E1 超限时，按所需铜皮面积分三档）：
+  · ≤ 100 mm²：散热片加铜——只在散热片背离其他引脚的一侧加一块铜（宽度为散热片宽 + 两侧各 0.5 mm）。
+  · 100–645 mm²：局部铺铜——同样从散热片一侧起铺，加宽到散热片宽 + 两侧各 2 mm。
+  · > 645 mm²（约 1 in²）：只铺 645 mm² 并提示换更大封装或改开关稳压器。
+  所需面积按 SOT-223 实测数据插值（单层 1 oz，估算趋势用）：16 mm² → 135 °C/W、100 mm² → 107 °C/W、
+  2500 mm² → 50 °C/W（Richtek AN044）；645 mm² → 66 °C/W（National / TI LM1117 应用说明）。
+  开关稳压器（引脚网络上有位号 L + 数字的电感）不按此估算。不同电源的铜皮重叠时在两者焊盘之间切开、留 10 mil。
+"""
+from __future__ import annotations
+
+import math
+import re
+
+from .sch_layout import is_ground, is_power
+from .spec import DesignSpec
+
+MM = 1 / 0.0254
+T_AMBIENT = 25.0
+T_J_LIMIT = 100.0
+SMALL_PATCH_MM2 = 100.0
+THETA_SOT223 = [(16, 135.0), (100, 107.0), (645, 66.0), (2500, 50.0)]   # (铜皮 mm², θJA °C/W)
+MAX_THERMAL_MM2 = 645.0
+CURRENT_POUR_MA = 1000.0
+CURRENT_MARGIN = 1.0 * MM
+GAP = 10.0
+
+
+def voltage_of(net: str, props: dict) -> float | None:
+    """网络电压：netProps.voltageV 优先，否则从名字解析（5V、3V3、+12V、VCC_1V8、5V0）。"""
+    v = (props.get(net) or {}).get("voltageV")
+    if v:
+        return float(v)
+    m = re.search(r"(\d+)V(\d*)", net.upper())
+    return float(f"{m.group(1)}.{m.group(2) or 0}") if m else None
+
+
+def theta_to_area(theta: float) -> float | None:
+    """所需热阻 → 所需铜皮面积（mm²），在 SOT-223 数据点之间按 log(面积) 线性插值。"""
+    pts = THETA_SOT223
+    if theta >= pts[0][1]:
+        return pts[0][0]
+    for (a0, t0), (a1, t1) in zip(pts, pts[1:]):
+        if t1 <= theta <= t0:
+            f = (t0 - theta) / (t0 - t1)
+            return math.exp(math.log(a0) + f * (math.log(a1) - math.log(a0)))
+    return None  # 比 2500 mm² 还需要更低的热阻
+
+
+def _box(p: dict) -> tuple:
+    w, h = (p["w"], p["h"]) if round((p.get("rot") or 0) / 90) % 2 == 0 else (p["h"], p["w"])
+    return p["x"] - w / 2, p["y"] - h / 2, p["x"] + w / 2, p["y"] + h / 2
+
+
+def power_needs(spec: DesignSpec, props: dict, pads: dict) -> dict:
+    """返回 {needs: [{net, reason, rule, anchor, areaMm2?}], thermal: [...], notes: [...]}。
+    props 以 PCB 网络名为键（含 specNet）；pads 为板上焊盘（绝对坐标）。"""
+    pins = spec.pins_by_ref()
+    spec_props = spec.net_props
+    cfg = {"pour": "auto", "ambientC": T_AMBIENT, "tjLimitC": T_J_LIMIT, **(spec.power or {})}
+    ta, tj_limit, mode = float(cfg["ambientC"]), float(cfg["tjLimitC"]), str(cfg["pour"])
+    needs, thermal, notes = [], [], []
+    if mode == "off":
+        notes.append("电源铺铜总开关为 off：电源一律走线，下面只报告散热估算")
+    banned = {n for n, g in spec_props.items() if g.get("pour") is False}
+    by_spec = {p.get("specNet") or n: n for n, p in props.items()}
+    for ref, ps in sorted(pins.items()):
+        pnets = sorted({v for v in ps.values() if is_power(v)})
+        if len(pnets) < 2 or not any(is_ground(v) for v in ps.values()) or ref not in pads:
+            continue
+        volts = {n: voltage_of(n, spec_props) for n in pnets}
+        if any(v is None for v in volts.values()):
+            notes.append(f"{ref}：电源网络 {pnets} 的电压无法从名字判断，请在 netProps 写 voltageV，未做散热估算")
+            continue
+        vin_net, vout_net = max(pnets, key=lambda n: volts[n]), min(pnets, key=lambda n: volts[n])
+        inductor = any(re.match(r"^L\d", r.upper()) and len(q) == 2 and any(v in ps.values() for v in q.values() if not is_ground(v))
+                       for r, q in pins.items() if r != ref)  # 位号 L + 数字的两脚器件（LED1 不算）
+        if inductor:
+            notes.append(f"{ref} 引脚网络上有电感，按开关稳压器处理，不做线性功耗估算")
+            continue
+        g_out = spec_props.get(vout_net) or {}
+        iout = float(g_out.get("typicalMa") or g_out.get("currentMa") or 0)
+        basis = "持续电流" if g_out.get("typicalMa") else "设计电流（未写 typicalMa，偏保守）"
+        p_w = (volts[vin_net] - volts[vout_net]) * iout / 1000
+        rec = {"ref": ref, "vin": volts[vin_net], "vout": volts[vout_net], "ioutMa": iout, "currentBasis": basis,
+               "powerW": round(p_w, 3), "ambientC": ta, "tjLimitC": tj_limit}
+        if not iout:
+            notes.append(f"{ref}：输出 {vout_net} 未写电流，未做散热估算")
+            continue
+        theta_need = (tj_limit - ta) / p_w if p_w > 0 else math.inf
+        rec["thetaNeed"] = round(theta_need, 1)
+        tab = max((q for q in pads[ref]["pads"] if q["net"] == by_spec.get(vout_net, vout_net)),
+                  key=lambda q: (_box(q)[2] - _box(q)[0]) * (_box(q)[3] - _box(q)[1]), default=None)
+        area = theta_to_area(theta_need)
+        tj_min = ta + p_w * THETA_SOT223[0][1]
+        rec["tjMinimalPad"] = round(tj_min, 1)
+        head = f"{ref} 功耗 {p_w:.2f} W（{volts[vin_net]:g}→{volts[vout_net]:g} V，{basis} {iout:.0f} mA，环境 {ta:g} °C）：最小焊盘时结温约 {tj_min:.0f} °C"
+        out_net = by_spec.get(vout_net, vout_net)
+        if area is not None and area <= THETA_SOT223[0][0] + 1e-9:
+            rec["pour"] = False
+            notes.append(f"{head}，不超过 {tj_limit:g} °C，不需要散热铺铜，电源走线")
+        elif mode == "off" or out_net in banned or vout_net in banned:
+            rec["pour"] = False
+            notes.append(f"{head}，超过 {tj_limit:g} °C，但铺铜已关闭；建议降低电流、改开关稳压或打开铺铜")
+        else:
+            capped = area is None or area > MAX_THERMAL_MM2
+            area = MAX_THERMAL_MM2 if capped else area
+            rec.update(pour=True, areaMm2=round(area))
+            theta_got = min(t for a, t in THETA_SOT223 if a <= area) if area >= 16 else THETA_SOT223[0][1]
+            tier = "散热片加铜" if area <= SMALL_PATCH_MM2 else "局部铺铜"
+            rec["tier"] = tier
+            needs.append({"net": out_net, "rule": "E1", "anchor": [(ref, tab["num"])] if tab else [(ref, None)], "tier": tier,
+                          "part": ref, "areaMm2": round(area),
+                          "reason": f"散热：{ref} 功耗 {p_w:.2f} W，需热阻 ≤ {theta_need:.0f} °C/W，{tier}约 {area:.0f} mm²"})
+            notes.append(f"{head}，超过 {tj_limit:g} °C，{tier}约 {area:.0f} mm²（散热片 {vout_net} 一侧）"
+                         + ("；仍不够，建议换更大封装或改用开关稳压器" if capped else ""))
+        thermal.append(rec)
+    for n, p in sorted(props.items()):
+        if p.get("kind") != "power":
+            continue
+        cur = float(p.get("currentMa") or 0)
+        if mode == "off" or n in banned or (p.get("specNet") in banned):
+            continue
+        if cur >= CURRENT_POUR_MA:
+            needs.append({"net": n, "rule": "E2", "anchor": [(r, q["num"]) for r, c in pads.items() for q in c["pads"] if q["net"] == n],
+                          "reason": f"大电流：{cur:.0f} mA ≥ {CURRENT_POUR_MA:.0f} mA"})
+        elif (spec_props.get(p.get("specNet") or n) or {}).get("pour"):
+            needs.append({"net": n, "rule": "E3", "anchor": [(r, q["num"]) for r, c in pads.items() for q in c["pads"] if q["net"] == n],
+                          "reason": "规格指定铺铜"})
+    return {"needs": needs, "thermal": thermal, "notes": notes,
+            "rules": {"mode": mode, "ambientC": ta, "tjLimitC": tj_limit, "currentPourMa": CURRENT_POUR_MA,
+                      "smallPatchMm2": SMALL_PATCH_MM2, "thetaTable": THETA_SOT223}}
+
+
+def plan_power_regions(needs: list[dict], pads: dict, board_mil: tuple[float, float], inset: float = 12) -> list[dict]:
+    """把铺铜需求变成顶层矩形区域：散热按面积围绕散热片外扩；大电流 / 指定按焊盘范围外扩 1 mm；重叠时在两者之间切开。"""
+    w, h = board_mil
+    regions = []
+    for nd in needs:
+        boxes = [_box(q) for r, num in nd["anchor"] if r in pads for q in pads[r]["pads"] if num is None or q["num"] == num]
+        if not boxes:
+            continue
+        b = [min(x[0] for x in boxes), min(x[1] for x in boxes), max(x[2] for x in boxes), max(x[3] for x in boxes)]
+        if nd["rule"] == "E1":
+            # 从散热片背离该器件其他引脚的一侧加铜：宽度 = 散热片宽 + 两侧余量，长度按所需面积
+            part = pads.get(nd.get("part"), {"pads": []})
+            others = [q for q in part["pads"] if (nd["part"], q["num"]) not in [tuple(x) for x in nd["anchor"]]]
+            cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+            ox = sum(q["x"] for q in others) / len(others) if others else cx
+            oy = sum(q["y"] for q in others) / len(others) if others else cy - 1
+            along = 0 if abs(cx - ox) >= abs(cy - oy) else 1                     # 加铜方向所在的轴
+            sign = 1 if (cx - ox, cy - oy)[along] >= 0 else -1
+            side = (0.5 if nd.get("tier") == "散热片加铜" else 2.0) * MM
+            r = list(b)
+            r[1 - along] -= side
+            r[1 - along + 2] += side
+            width = r[1 - along + 2] - r[1 - along]
+            length = max(b[along + 2] - b[along], nd["areaMm2"] * MM * MM / width)
+            if sign > 0:
+                r[along + 2] = b[along] + length
+            else:
+                r[along] = b[along + 2] - length
+            r = [max(inset, r[0]), max(inset, r[1]), min(w - inset, r[2]), min(h - inset, r[3])]
+        else:
+            r = [max(inset, b[0] - CURRENT_MARGIN), max(inset, b[1] - CURRENT_MARGIN),
+                 min(w - inset, b[2] + CURRENT_MARGIN), min(h - inset, b[3] + CURRENT_MARGIN)]
+        regions.append({**nd, "rect": r, "core": b})
+    # 重叠：沿两块焊盘范围（core）中心相距更远的方向，在两者相对的边之间居中切开
+    for i in range(len(regions)):
+        for j in range(i + 1, len(regions)):
+            A, B = regions[i]["rect"], regions[j]["rect"]
+            if not (A[0] < B[2] and B[0] < A[2] and A[1] < B[3] and B[1] < A[3]) or regions[i]["net"] == regions[j]["net"]:
+                continue
+            ca, cb = regions[i]["core"], regions[j]["core"]
+            dx = abs((ca[0] + ca[2]) - (cb[0] + cb[2]))
+            dy = abs((ca[1] + ca[3]) - (cb[1] + cb[3]))
+            ax = 0 if dx >= dy else 1
+            lo, hi = (ca, cb) if (ca[ax] + ca[ax + 2]) <= (cb[ax] + cb[ax + 2]) else (cb, ca)
+            cut = (lo[ax + 2] + hi[ax]) / 2
+            for reg, low in ((regions[i], lo is ca), (regions[j], lo is cb)):
+                r = reg["rect"]
+                if low:
+                    r[ax + 2] = min(r[ax + 2], cut - GAP / 2)
+                else:
+                    r[ax] = max(r[ax], cut + GAP / 2)
+    for reg in regions:
+        reg["rect"] = [round(v, 1) for v in reg["rect"]]
+        reg["areaMm2Actual"] = round((reg["rect"][2] - reg["rect"][0]) * (reg["rect"][3] - reg["rect"][1]) / MM / MM)
+    return regions
+
+
+# ---------------------------------------------------------------- 电源树：从电源侧开始设计 ----
+
+def width_capacity_ma(width_mil: float, rise_c: float = 10, copper_oz: float = 1) -> float:
+    """线宽能承载的电流（mA）：取「1 mm/A 经验值」与「IPC-2221 外层 / 1.5 余量」中较小者，与 netclass 的线宽规则互逆。"""
+    rule = width_mil * 0.0254 * 1000
+    area = width_mil / 1.5 * 1.378 * copper_oz
+    ipc = 0.048 * rise_c ** 0.44 * area ** 0.725 * 1000
+    return min(rule, ipc)
+
+
+def power_tree(spec: DesignSpec) -> dict:
+    """电源树：每路电源的来源（连接器或稳压器）、负载、滤波电容、下游稳压器，以及电流预算检查。"""
+    from .pcb_place import CONNECTOR_PREFIX
+    pins = spec.pins_by_ref()
+    sp = spec.net_props
+    rails = sorted(n for n in spec.nets if is_power(n) or (sp.get(n) or {}).get("kind") == "power")
+    conn = lambda r: r.upper().startswith(CONNECTOR_PREFIX)
+    decap = lambda r: not conn(r) and len(pins[r]) == 2 and any(is_ground(v) for v in pins[r].values()) and any(v in rails for v in pins[r].values())
+    # 多个连接器都接某路电源时，输入型连接器（USB、J…）作来源，排针等其余连接器视为对外输出（负载）
+    src_rank = lambda r: next((i for i, p in enumerate(("USB", "J", "CN", "CON", "P", "H")) if r.upper().startswith(p)), 9)
+    block_of = {r: n for n, rs in spec.blocks for r in rs}
+    regs = {}
+    for ref, ps in pins.items():
+        pn = sorted({v for v in ps.values() if v in rails})
+        if len(pn) >= 2 and any(is_ground(v) for v in ps.values()) and not conn(ref):
+            volts = {n: voltage_of(n, sp) for n in pn}
+            if all(v is not None for v in volts.values()):
+                regs[ref] = {"in": max(pn, key=volts.get), "out": min(pn, key=volts.get), "pinsIn": [k for k, v in ps.items() if v == max(pn, key=volts.get)],
+                             "pinsOut": [k for k, v in ps.items() if v == min(pn, key=volts.get)]}
+    out, checks = {}, []
+    for n in rails:
+        given = (sp.get(n) or {}).get("source")
+        src = ([given] if given else None) or [r for r, g in regs.items() if g["out"] == n] or \
+            sorted((r for r in pins if conn(r) and n in pins[r].values()), key=lambda r: (src_rank(r), r))[:1]
+        caps = sorted(r for r in pins if decap(r) and n in pins[r].values())
+        feeds = sorted(r for r, g in regs.items() if g["in"] == n)
+        loads = sorted(r for r, ps in pins.items() if n in ps.values() and r not in src and r not in caps and r not in feeds)
+        g = sp.get(n) or {}
+        out[n] = {"voltage": voltage_of(n, sp), "source": src, "regulatorsFed": feeds, "loads": loads, "caps": caps,
+                  "currentMa": float(g.get("currentMa") or 0), "typicalMa": float(g.get("typicalMa") or 0)}
+    for n, r in out.items():
+        down = sum(out[regs[f]["out"]]["currentMa"] for f in r["regulatorsFed"] if regs[f]["out"] in out)
+        if r["regulatorsFed"] and r["currentMa"] and r["currentMa"] < down:
+            checks.append({"level": "warn", "rail": n, "message": f"{n} 设计电流 {r['currentMa']:.0f} mA 小于下游稳压器输出合计 {down:.0f} mA（线性稳压器输入电流 ≈ 输出电流）"})
+        if not r["source"]:
+            checks.append({"level": "warn", "rail": n, "message": f"{n} 找不到来源（连接器或稳压器输出）"})
+    # 电源主干焊盘：每路电源的来源（连接器或稳压器输出脚）、它供电的稳压器输入脚、与来源或这些稳压器同一功能块的滤波电容
+    trunk = set()
+    on = lambda r, n: {(r, k) for k, v in pins[r].items() if v == n}
+    for n, r in out.items():
+        blocks = {block_of.get(x) for x in r["source"] + r["regulatorsFed"]} - {None}
+        for x in r["source"] + r["regulatorsFed"]:
+            trunk |= on(x, n)
+        for c in r["caps"]:
+            if block_of.get(c) in blocks:
+                trunk |= on(c, n)
+    return {"rails": out, "regulators": regs, "checks": checks, "trunk": sorted(trunk)}

@@ -1,0 +1,15 @@
+# 运行记录（每次运行生成，验收材料见 docs/evidence）
+runs/
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

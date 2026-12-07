@@ -1,0 +1,104 @@
+"""运行结果摘要：把运行目录里的大量 JSON 压成十几行，供模型与人快速判断，减少读取的内容。
+
+只读 report.json 与失败步骤的 JSON，不读其他大文件。每行限长，失败步骤给出关键细节（最多 5 条）。
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+WIDTH = 110
+
+
+def _cut(s: str, n: int = WIDTH) -> str:
+    s = " ".join(str(s).split())
+    return s if len(s) <= n else s[: n - 1] + "…"
+
+
+def latest_run(root: Path, board: str | None = None) -> Path | None:
+    runs = sorted((p for p in root.iterdir() if (p / "report.json").exists()), key=lambda p: p.name, reverse=True) if root.exists() else []
+    for p in runs:
+        if not board:
+            return p
+        try:
+            r = json.loads((p / "report.json").read_text(encoding="utf-8"))
+        except ValueError:
+            continue
+        if board in (r.get("board"), (r.get("ids") or {}).get("boardName")):
+            return p
+    return None
+
+
+def _step_file(run: Path, name: str) -> Path | None:
+    hits = sorted(run.glob(f"steps/*_{name}.json"))
+    return hits[-1] if hits else None
+
+
+def _details(run: Path, step: dict) -> list[str]:
+    """失败步骤的关键细节。"""
+    f = _step_file(run, step["name"])
+    out = [f"  错误：{_cut(step.get('error') or step.get('summary') or '', 200)}"]
+    if not f:
+        return out
+    o = (json.loads(f.read_text(encoding="utf-8")).get("output") or {})
+    if step["name"] == "verify_netlist":
+        for m in (o.get("mismatch") or [])[:5]:
+            out.append(f"  网络 {m.get('net')}：{m.get('problem')} {_cut(m.get('detail'), 60)}")
+        for k in ("missing", "unexpected", "wrongPart"):
+            for m in (o.get(k) or [])[:3]:
+                out.append(f"  {k}：{_cut(m, 90)}")
+    elif step["name"] in ("pcb_route", "pcb_reroute", "pcb_stitch"):
+        drc = o.get("drc") or {}
+        for v in (drc.get("violations") or [])[:5] if isinstance(drc, dict) else []:
+            out.append(f"  DRC {v.get('type')} {v.get('o1')}/{v.get('o2')} @({v.get('x')}, {v.get('y')})")
+        if isinstance(o.get("drc"), list):  # pcb_route 的分组树
+            def walk(n, acc):
+                if isinstance(n, dict):
+                    if "errorType" in n and len(acc) < 5:
+                        e = (n.get("explanation") or {}).get("errData") or {}
+                        acc.append(f"  DRC {n['errorType']}：{(n.get('obj1') or {}).get('typeName')} {(n.get('obj1') or {}).get('suffix')}"
+                                   f" / {(n.get('obj2') or {}).get('typeName', '')} {(n.get('obj2') or {}).get('suffix', '')} @{e.get('position')}")
+                    for x in n.get("list", []) or []:
+                        walk(x, acc)
+                elif isinstance(n, list):
+                    for x in n:
+                        walk(x, acc)
+            acc: list[str] = []
+            walk(o["drc"], acc)
+            out += [_cut(x, 160) for x in acc]
+        miss = (o.get("directKept") or {}).get("missing") or []
+        if miss:
+            out.append(f"  直连线段缺失：{_cut(miss, 120)}")
+    elif step["name"] == "check_pcb":
+        for r in (o.get("rules") or []):
+            if not r.get("ok"):
+                out.append(f"  规则 {r['id']} {r['rule']}：{_cut(r.get('detail'), 60)}")
+    elif step["name"] == "lint":
+        for i in (o or [])[:5]:
+            if i.get("level") == "error":
+                out.append(f"  {i['code']} {_cut(i['message'], 100)}")
+    elif isinstance(o, dict) and o.get("traceback"):
+        out.append("  " + _cut(o["traceback"].strip().splitlines()[-1], 150))
+    return out
+
+
+def digest(run: Path) -> str:
+    r = json.loads((run / "report.json").read_text(encoding="utf-8"))
+    board = r.get("board") or (r.get("ids") or {}).get("boardName")
+    lines = [f"{'✓ 通过' if r.get('ok') else '✗ 未通过'}  工程 {r.get('project')}  板子 {board}  运行目录 {run}"]
+    failed = [s for s in r.get("steps", []) if not s.get("ok")]
+    done = [s["name"] for s in r.get("steps", []) if s.get("ok")]
+    lines.append(f"步骤 {len(done)}/{len(r.get('steps', []))} 通过" + (f"；失败：{failed[0]['name']}" if failed else ""))
+    key = {s["name"]: s for s in r.get("steps", [])}
+    for name in ("lint", "pin_names", "verify_netlist", "simulate", "check_pcb", "plan_routing", "pcb_route", "pcb_reroute", "pcb_stitch"):
+        if name in key and key[name].get("ok"):
+            lines.append(f"  {name}: {_cut(key[name].get('summary', ''))}")
+    if r.get("pcbDrc") is not None:
+        cats = (r.get("pcbDrc") or {}).get("byCategory")
+        lines.append(f"  PCB DRC：{'0 个错误' if not cats else cats}")
+    for s in failed[:1]:
+        lines.append(f"失败步骤 {s['name']}：")
+        lines += _details(run, s)
+        lines.append(f"  详情：{_step_file(run, s['name'])}")
+    lines.append("文件：report.md（全部步骤）、routing.md（布线文字版）、sim/sim.md（仿真）、pcb_routed.png / schematic.png（图）")
+    return "\n".join(lines)

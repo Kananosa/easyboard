@@ -1,0 +1,146 @@
+"""固定布线方案：由规格与焊盘坐标算出完整的布线计划，纯计算、不连接编辑器。
+
+顺序（每一步规则见对应模块）：
+  1 网络属性与线宽（netclass）：规格网络映射到 PCB 网络名（本地网络在 PCB 上是自动名）。
+  2 直连（direct_route）：靠在一起的器件先横平竖直直连，不行走 45° 夹角。
+  3 地过孔（ground）：贴片地焊盘就近打孔到地平面，避开直连走线。
+  4 铺铜（power、pours）：只在需要时给电源铺局部铜皮（散热 / 大电流 / 指定），底层整板地，顶层空余处铺地。
+  5 布线引擎参数（routing）：剩余连接按所选风格自动布线，保留已有走线。电源分域时电源网络先靠覆铜连接，
+    DRC 报「未连接」再由补线引擎补上。
+同样的规格和焊盘坐标得到同样的计划，写入运行目录的 routing_plan.json，编辑器脚本 pcb_route.js 只负责执行。
+单位 mil。
+"""
+from __future__ import annotations
+
+from .direct_route import plan_direct
+from .ground import plan_ground_vias
+from .netclass import net_props, pcb_net_props, width_classes
+from .pours import plan_pours
+from .power import plan_power_regions, power_needs, power_tree, width_capacity_ma
+from .routing import engine_params
+from .sch_layout import is_ground
+from .spec import DesignSpec
+
+
+def plan_routing(spec: DesignSpec, pads: dict, board_mil: tuple[float, float], route_style: str,
+                 signal_width: float | None = None, make_ground: bool = True,
+                 existing_lines: list[dict] | None = None, existing_vias: list[dict] | None = None) -> dict:
+    """pads：位号 → {pads: [{num, x, y, w, h, rot, net}]}，坐标以板框左下角为原点。
+    make_ground：新建地过孔（原位重布时地过孔已存在，传 False，并把已有地走线 / 过孔作为 existing_* 障碍）。"""
+    ground = next((n for n in spec.nets if is_ground(n)), None)
+    props = net_props(spec, signal_width)
+    pprops = pcb_net_props(spec, pads, props)
+    grounds = {n for n, p in pprops.items() if p["kind"] == "ground"} | ({ground} if ground else set())
+    tree = power_tree(spec)
+    direct = plan_direct(pads, board_mil, pprops, ground, [], existing=existing_lines, existing_vias=existing_vias, trunk=tree["trunk"])
+    from .pcb_place import CONNECTOR_PREFIX
+    conns = {r for r, c in pads.items() if r.upper().startswith(CONNECTOR_PREFIX) or all(p.get("tht") for p in c["pads"])}
+    gv = (plan_ground_vias(pads, board_mil, ground, tracks=direct["tracks"], connectors=conns) if ground and make_ground
+          else {"net": ground, "vias": [], "skipped": []})
+    classes = width_classes(pprops, grounds)
+    power = power_needs(spec, pprops, pads)
+    regions = plan_power_regions(power["needs"], pads, board_mil)
+    pours = plan_pours(pprops, pads, board_mil, ground, regions)
+    pours["notes"] = power["notes"] + pours["notes"]
+    pours["thermal"] = power["thermal"]
+    # 电源网络的全部焊盘都在本网络铜皮内时，由覆铜连通、引擎不布；布线后 DRC 报「未连接」再由补线引擎补上
+    by_pour = sorted(n for n, r in pours["regions"].items() if not r["padsOutside"] and len(r["padsInside"]) >= 2)
+    engine = engine_params(route_style, sorted(grounds | set(by_pour)), classes)
+    fallback = engine_params(route_style, sorted(grounds), classes) if by_pour else None
+    # 电源主干瓶颈：每路电源主干上最窄的线（直连按实际线宽；交给引擎的按网络线宽）与它能承载的电流
+    for n, r in tree["rails"].items():
+        nets = {k for k, v in pprops.items() if (v.get("specNet") or k) == n}
+        ws = [t["width"] for t in direct["tracks"] if t.get("trunk") and t["net"] in nets]
+        ws += [pprops[l["net"]]["widthMil"] for l in direct["left"] if l.get("trunk") and l["net"] in nets and "widthMil" in pprops[l["net"]]]
+        if ws:
+            cap = width_capacity_ma(min(ws))
+            r["trunkMinWidthMil"], r["trunkCapacityMa"] = min(ws), round(cap)
+            if r["currentMa"] and cap < r["currentMa"]:
+                tree["checks"].append({"level": "warn", "rail": n, "message": f"{n} 主干最窄 {min(ws):g} mil，约可承载 {cap:.0f} mA，小于设计电流 {r['currentMa']:.0f} mA"})
+    return {"style": route_style, "signalWidthMil": signal_width, "groundNet": ground, "boardMil": list(board_mil),
+            "netProps": pprops, "widthClasses": classes, "direct": direct, "groundVias": gv, "pours": pours,
+            "powerByPour": by_pour, "engine": engine, "fallbackEngine": fallback, "powerTree": tree}
+
+
+def power_lines(rp: dict) -> list[str]:
+    """电源树的文字版：每路电源一行。"""
+    out = []
+    for n, r in (rp.get("powerTree") or {}).get("rails", {}).items():
+        cap = f"，主干最窄 {r['trunkMinWidthMil']:g} mil ≈ {r['trunkCapacityMa']} mA" if "trunkMinWidthMil" in r else ""
+        out.append(f"{n}（{r['voltage']:g} V，设计 {r['currentMa']:.0f} mA）：来源 {r['source']}，下游稳压器 {r['regulatorsFed'] or '无'}，"
+                   f"负载 {r['loads']}，滤波电容 {r['caps']}{cap}")
+    out += [f"⚠ {c['message']}" for c in (rp.get("powerTree") or {}).get("checks", [])]
+    return out
+
+
+def summarize(rp: dict) -> str:
+    st = rp["direct"]["stats"]
+    shapes = "、".join(f"{k} {v}" for k, v in st["byShape"].items())
+    caps = [f"{n} 主干 {r['trunkMinWidthMil']:g} mil≈{r['trunkCapacityMa']} mA" for n, r in (rp.get("powerTree") or {}).get("rails", {}).items() if "trunkMinWidthMil" in r]
+    warn = [c["message"] for c in (rp.get("powerTree") or {}).get("checks", [])]
+    return (("电源：" + "，".join(caps) + "；" if caps else "") + ("⚠ " + "；".join(warn) + "；" if warn else "")
+            + f"直连 {st['direct']}/{st['connections']}（{shapes or '无'}），交给布线引擎 {st['toEngine']}；"
+            f"地过孔 {len(rp['groundVias']['vias'])}" + (f"（未能打孔 {rp['groundVias']['skipped']}）" if rp["groundVias"]["skipped"] else ""))
+
+
+def load_footprints(path) -> tuple[dict, str]:
+    """读器件封装焊盘：tests/fixtures/*.footprints.json，或运行目录里的 steps/NN_pcb_prepare.json。"""
+    import json
+    from pathlib import Path
+    d = json.loads(Path(path).read_text(encoding="utf-8"))
+    if "output" in d:  # 运行步骤文件
+        d = d["output"]
+    fps = {r: {"primitiveId": v.get("primitiveId"), "pads": [{k: p.get(k) for k in ("num", "dx", "dy", "rot", "w", "h", "net", "tht")}
+                                                              for p in v["pads"]]} for r, v in d["footprints"].items()}
+    return fps, d["rotation"]
+
+
+def plan_offline(spec: DesignSpec, fps: dict, direction: str, route_style: str = "chamfer45",
+                 signal_width: float | None = 8.0) -> dict:
+    """不连接编辑器，从规格与封装焊盘算出排布与完整布线计划。同样的输入得到同样的输出（golden 测试即比对此结果）。"""
+    from .pcb_place import MIL, check_pcb, pads_from_plan, plan_pcb
+    pplan = plan_pcb(spec, fps, (spec.board_mm[0] * MIL, spec.board_mm[1] * MIL), direction)
+    pads = pads_from_plan(fps, pplan)
+    board = tuple(pplan["boardMil"])
+    chk = check_pcb(pads, board, spec, pplan)
+    rp = plan_routing(spec, pads, board, route_style, signal_width)
+    return {"placement": {k: pplan[k] for k in ("placements", "decapPairs", "main", "notes", "boardMil")},
+            "rules": [{k: r[k] for k in ("id", "rule", "ok")} for r in chk["rules"]],
+            "routing": {k: rp[k] for k in ("style", "signalWidthMil", "groundNet", "widthClasses", "direct", "groundVias",
+                                           "powerByPour", "engine", "fallbackEngine")},
+            "pours": rp["pours"], "pads": pads}
+
+
+def render_routing_md(rp: dict, result: dict | None = None, kept: dict | None = None) -> str:
+    """布线结果的文字版，给无图像能力的模型与人工审查。result：编辑器脚本 pcb_route 的返回。"""
+    d = rp["direct"]
+    lines = [f"# 布线结果（风格 {rp['style']}，信号线宽 {rp['signalWidthMil']} mil）", "",
+             f"直连 {d['stats']['direct']}/{d['stats']['connections']} 条：" + "、".join(f"{k} {v}" for k, v in d["stats"]["byShape"].items())
+             + f"；交给布线引擎 {d['stats']['toEngine']} 条。", "",
+             "## 固定脚本直连（R1–R6）", "", "| 网络 | 从 | 到 | 形状 | 线宽 mil | 长度 mm |", "| --- | --- | --- | --- | --- | --- |"]
+    for t in d["tracks"]:
+        net = t["net"] if not t["net"].startswith("$") else f"{t['net']}（本地网络）"
+        lines.append(f"| {net} | {t['from']} | {t['to']} | {t['shape']} | {t['width']:g} | {t['lengthMil'] * 0.0254:.2f} |")
+    lines += ["", "## 交给布线引擎的连接", "", "| 网络 | 从 | 到 | 长度 mm | 原因 |", "| --- | --- | --- | --- | --- |"]
+    by_pour = set(rp.get("powerByPour") or [])
+    lines += [f"| {l['net']} | {l['from']} | {l['to']} | {l['lengthMm']} | {l['reason']}" + ("；由电源覆铜连通，引擎不布" if l["net"] in by_pour else "") + " |"
+              for l in d["left"]] or ["| — | | | | |"]
+    lines += ["", "## 电源树（从电源侧开始）", ""] + [f"- {x}" for x in power_lines(rp)]
+    lines += ["", "## 线宽", "", "| 线宽 mil | 网络 |", "| --- | --- |"]
+    lines += [f"| {c['width']:g} | {', '.join(c['nets'])} |" for c in rp["widthClasses"]]
+    lines += ["", "## 铺铜与地", ""]
+    lines += [f"- {q['net']} / L{q['layer']}：{q['role']}，区域 {[round(v * 0.0254, 1) for v in q['rect']]} mm" for q in rp["pours"]["pours"]]
+    lines += [f"- {n}" for n in rp["pours"]["notes"]]
+    gv = rp["groundVias"]
+    lines.append(f"- 地焊盘过孔 {len(gv['vias'])} 个" + (f"，未能打孔 {gv['skipped']}" if gv.get("skipped") else ""))
+    if rp.get("powerByPour"):
+        lines.append(f"- 电源 {rp['powerByPour']} 先由覆铜连通，引擎不布；"
+                     + ("" if result is None else ("DRC 无未连接" if result.get("powerByPour") else "覆铜未连通，已由补线引擎补上")))
+    if result is not None:
+        st = result.get("stats") or {}
+        lines += ["", "## 执行结果", "",
+                  f"- 引擎状态 {(result.get('status') or {}).get('state')}；横竖走线占比 {st.get('orthoRatio')}；信号过孔 {st.get('vias')}",
+                  f"- 每块覆铜铺出的铜皮块数：" + "、".join(f"{f['net']}/L{f['layer']} {f.get('fillCount')}" for f in result.get("fills", []))]
+    if kept is not None:
+        lines.append(f"- 直连线段保留 {kept['kept']}/{kept['segments']}" + (f"，缺失 {kept['missing']}" if kept["missing"] else ""))
+    return "\n".join(lines) + "\n"

@@ -1,0 +1,578 @@
+{
+ "C8734": {
+  "bodyBBox": {
+   "minX": -75,
+   "minY": -125,
+   "maxX": 75,
+   "maxY": 125
+  },
+  "fullBBox": {
+   "minX": -85,
+   "minY": -125,
+   "maxX": 85,
+   "maxY": 125
+  },
+  "pins": [
+   {
+    "pinNumber": "1",
+    "pinName": "VBAT",
+    "x": -85,
+    "y": 115,
+    "side": "left",
+    "length": 10
+   },
+   {
+    "pinNumber": "2",
+    "pinName": "PC13-TAMPER-RTC",
+    "x": -85,
+    "y": 105,
+    "side": "left",
+    "length": 10
+   },
+   {
+    "pinNumber": "3",
+    "pinName": "PC14-OSC32_IN",
+    "x": -85,
+    "y": 95,
+    "side": "left",
+    "length": 10
+   },
+   {
+    "pinNumber": "4",
+    "pinName": "PC15-OSC32_OUT",
+    "x": -85,
+    "y": 85,
+    "side": "left",
+    "length": 10
+   },
+   {
+    "pinNumber": "5",
+    "pinName": "PD0-OSC_IN",
+    "x": -85,
+    "y": 75,
+    "side": "left",
+    "length": 10
+   },
+   {
+    "pinNumber": "6",
+    "pinName": "PD1-OSC_OUT",
+    "x": -85,
+    "y": 65,
+    "side": "left",
+    "length": 10
+   },
+   {
+    "pinNumber": "7",
+    "pinName": "NRST",
+    "x": -85,
+    "y": 55,
+    "side": "left",
+    "length": 10
+   },
+   {
+    "pinNumber": "8",
+    "pinName": "VSSA",
+    "x": -85,
+    "y": 45,
+    "side": "left",
+    "length": 10
+   },
+   {
+    "pinNumber": "9",
+    "pinName": "VDDA",
+    "x": -85,
+    "y": 35,
+    "side": "left",
+    "length": 10
+   },
+   {
+    "pinNumber": "10",
+    "pinName": "PA0-WKUP",
+    "x": -85,
+    "y": 25,
+    "side": "left",
+    "length": 10
+   },
+   {
+    "pinNumber": "11",
+    "pinName": "PA1",
+    "x": -85,
+    "y": 15,
+    "side": "left",
+    "length": 10
+   },
+   {
+    "pinNumber": "12",
+    "pinName": "PA2",
+    "x": -85,
+    "y": 5,
+    "side": "left",
+    "length": 10
+   },
+   {
+    "pinNumber": "13",
+    "pinName": "PA3",
+    "x": -85,
+    "y": -5,
+    "side": "left",
+    "length": 10
+   },
+   {
+    "pinNumber": "14",
+    "pinName": "PA4",
+    "x": -85,
+    "y": -15,
+    "side": "left",
+    "length": 10
+   },
+   {
+    "pinNumber": "15",
+    "pinName": "PA5",
+    "x": -85,
+    "y": -25,
+    "side": "left",
+    "length": 10
+   },
+   {
+    "pinNumber": "16",
+    "pinName": "PA6",
+    "x": -85,
+    "y": -35,
+    "side": "left",
+    "length": 10
+   },
+   {
+    "pinNumber": "17",
+    "pinName": "PA7",
+    "x": -85,
+    "y": -45,
+    "side": "left",
+    "length": 10
+   },
+   {
+    "pinNumber": "18",
+    "pinName": "PB0",
+    "x": -85,
+    "y": -55,
+    "side": "left",
+    "length": 10
+   },
+   {
+    "pinNumber": "19",
+    "pinName": "PB1",
+    "x": -85,
+    "y": -65,
+    "side": "left",
+    "length": 10
+   },
+   {
+    "pinNumber": "20",
+    "pinName": "PB2",
+    "x": -85,
+    "y": -75,
+    "side": "left",
+    "length": 10
+   },
+   {
+    "pinNumber": "21",
+    "pinName": "PB10",
+    "x": -85,
+    "y": -85,
+    "side": "left",
+    "length": 10
+   },
+   {
+    "pinNumber": "22",
+    "pinName": "PB11",
+    "x": -85,
+    "y": -95,
+    "side": "left",
+    "length": 10
+   },
+   {
+    "pinNumber": "23",
+    "pinName": "VSS_1",
+    "x": -85,
+    "y": -105,
+    "side": "left",
+    "length": 10
+   },
+   {
+    "pinNumber": "24",
+    "pinName": "VDD_1",
+    "x": -85,
+    "y": -115,
+    "side": "left",
+    "length": 10
+   },
+   {
+    "pinNumber": "25",
+    "pinName": "PB12",
+    "x": 85,
+    "y": -115,
+    "side": "right",
+    "length": 10
+   },
+   {
+    "pinNumber": "26",
+    "pinName": "PB13",
+    "x": 85,
+    "y": -105,
+    "side": "right",
+    "length": 10
+   },
+   {
+    "pinNumber": "27",
+    "pinName": "PB14",
+    "x": 85,
+    "y": -95,
+    "side": "right",
+    "length": 10
+   },
+   {
+    "pinNumber": "28",
+    "pinName": "PB15",
+    "x": 85,
+    "y": -85,
+    "side": "right",
+    "length": 10
+   },
+   {
+    "pinNumber": "29",
+    "pinName": "PA8",
+    "x": 85,
+    "y": -75,
+    "side": "right",
+    "length": 10
+   },
+   {
+    "pinNumber": "30",
+    "pinName": "PA9",
+    "x": 85,
+    "y": -65,
+    "side": "right",
+    "length": 10
+   },
+   {
+    "pinNumber": "31",
+    "pinName": "PA10",
+    "x": 85,
+    "y": -55,
+    "side": "right",
+    "length": 10
+   },
+   {
+    "pinNumber": "32",
+    "pinName": "PA11",
+    "x": 85,
+    "y": -45,
+    "side": "right",
+    "length": 10
+   },
+   {
+    "pinNumber": "33",
+    "pinName": "PA12",
+    "x": 85,
+    "y": -35,
+    "side": "right",
+    "length": 10
+   },
+   {
+    "pinNumber": "34",
+    "pinName": "PA13",
+    "x": 85,
+    "y": -25,
+    "side": "right",
+    "length": 10
+   },
+   {
+    "pinNumber": "35",
+    "pinName": "VSS_2",
+    "x": 85,
+    "y": -15,
+    "side": "right",
+    "length": 10
+   },
+   {
+    "pinNumber": "36",
+    "pinName": "VDD_2",
+    "x": 85,
+    "y": -5,
+    "side": "right",
+    "length": 10
+   },
+   {
+    "pinNumber": "37",
+    "pinName": "PA14",
+    "x": 85,
+    "y": 5,
+    "side": "right",
+    "length": 10
+   },
+   {
+    "pinNumber": "38",
+    "pinName": "PA15",
+    "x": 85,
+    "y": 15,
+    "side": "right",
+    "length": 10
+   },
+   {
+    "pinNumber": "39",
+    "pinName": "PB3",
+    "x": 85,
+    "y": 25,
+    "side": "right",
+    "length": 10
+   },
+   {
+    "pinNumber": "40",
+    "pinName": "PB4",
+    "x": 85,
+    "y": 35,
+    "side": "right",
+    "length": 10
+   },
+   {
+    "pinNumber": "41",
+    "pinName": "PB5",
+    "x": 85,
+    "y": 45,
+    "side": "right",
+    "length": 10
+   },
+   {
+    "pinNumber": "42",
+    "pinName": "PB6",
+    "x": 85,
+    "y": 55,
+    "side": "right",
+    "length": 10
+   },
+   {
+    "pinNumber": "43",
+    "pinName": "PB7",
+    "x": 85,
+    "y": 65,
+    "side": "right",
+    "length": 10
+   },
+   {
+    "pinNumber": "44",
+    "pinName": "BOOT0",
+    "x": 85,
+    "y": 75,
+    "side": "right",
+    "length": 10
+   },
+   {
+    "pinNumber": "45",
+    "pinName": "PB8",
+    "x": 85,
+    "y": 85,
+    "side": "right",
+    "length": 10
+   },
+   {
+    "pinNumber": "46",
+    "pinName": "PB9",
+    "x": 85,
+    "y": 95,
+    "side": "right",
+    "length": 10
+   },
+   {
+    "pinNumber": "47",
+    "pinName": "VSS_3",
+    "x": 85,
+    "y": 105,
+    "side": "right",
+    "length": 10
+   },
+   {
+    "pinNumber": "48",
+    "pinName": "VDD_3",
+    "x": 85,
+    "y": 115,
+    "side": "right",
+    "length": 10
+   }
+  ]
+ },
+ "C2691448": {
+  "bodyBBox": {
+   "minX": -10,
+   "minY": -25,
+   "maxX": 10,
+   "maxY": 25
+  },
+  "fullBBox": {
+   "minX": -20,
+   "minY": -25,
+   "maxX": 10,
+   "maxY": 25
+  },
+  "pins": [
+   {
+    "pinNumber": "1",
+    "pinName": "1",
+    "x": -20,
+    "y": 15,
+    "side": "left",
+    "length": 10
+   },
+   {
+    "pinNumber": "2",
+    "pinName": "2",
+    "x": -20,
+    "y": 5,
+    "side": "left",
+    "length": 10
+   },
+   {
+    "pinNumber": "3",
+    "pinName": "3",
+    "x": -20,
+    "y": -5,
+    "side": "left",
+    "length": 10
+   },
+   {
+    "pinNumber": "4",
+    "pinName": "4",
+    "x": -20,
+    "y": -15,
+    "side": "left",
+    "length": 10
+   }
+  ]
+ },
+ "C1525": {
+  "bodyBBox": {
+   "minX": -10.5,
+   "minY": -8.5,
+   "maxX": 10.5,
+   "maxY": 8.5
+  },
+  "fullBBox": {
+   "minX": -20,
+   "minY": -8.5,
+   "maxX": 20,
+   "maxY": 8.5
+  },
+  "pins": [
+   {
+    "pinNumber": "2",
+    "pinName": "2",
+    "x": 20,
+    "y": 0,
+    "side": "right",
+    "length": 10
+   },
+   {
+    "pinNumber": "1",
+    "pinName": "1",
+    "x": -20,
+    "y": 0,
+    "side": "left",
+    "length": 10
+   }
+  ]
+ },
+ "C25744": {
+  "bodyBBox": {
+   "minX": -10,
+   "minY": -4,
+   "maxX": 10,
+   "maxY": 4
+  },
+  "fullBBox": {
+   "minX": -20,
+   "minY": -4,
+   "maxX": 20,
+   "maxY": 4
+  },
+  "pins": [
+   {
+    "pinNumber": "2",
+    "pinName": "2",
+    "x": 20,
+    "y": 0,
+    "side": "right",
+    "length": 10
+   },
+   {
+    "pinNumber": "1",
+    "pinName": "1",
+    "x": -20,
+    "y": 0,
+    "side": "left",
+    "length": 10
+   }
+  ]
+ },
+ "C11702": {
+  "bodyBBox": {
+   "minX": -10,
+   "minY": -4,
+   "maxX": 10,
+   "maxY": 4
+  },
+  "fullBBox": {
+   "minX": -20,
+   "minY": -4,
+   "maxX": 20,
+   "maxY": 4
+  },
+  "pins": [
+   {
+    "pinNumber": "2",
+    "pinName": "2",
+    "x": 20,
+    "y": 0,
+    "side": "right",
+    "length": 10
+   },
+   {
+    "pinNumber": "1",
+    "pinName": "1",
+    "x": -20,
+    "y": 0,
+    "side": "left",
+    "length": 10
+   }
+  ]
+ },
+ "C2286": {
+  "bodyBBox": {
+   "minX": -15.5,
+   "minY": -17.5,
+   "maxX": 5.5,
+   "maxY": 8.5
+  },
+  "fullBBox": {
+   "minX": -20,
+   "minY": -17.5,
+   "maxX": 20,
+   "maxY": 8.5
+  },
+  "pins": [
+   {
+    "pinNumber": "2",
+    "pinName": "K",
+    "x": -20,
+    "y": 0,
+    "side": "left",
+    "length": 15
+   },
+   {
+    "pinNumber": "1",
+    "pinName": "A",
+    "x": 20,
+    "y": 0,
+    "side": "right",
+    "length": 15
+   }
+  ]
+ }
+}
