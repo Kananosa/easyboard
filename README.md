@@ -44,7 +44,7 @@
 
 ## 环境
 
-支持 macOS、Windows 与 Linux（macOS 上完整实测；Linux 已做客户端查找、XDG 文档目录与 doctor 连接核对，半离线完整闭环待实测）。
+支持 macOS、Windows 与 Linux（macOS 上完整实测；Linux 已做客户端查找、XDG 文档目录、doctor 连接核对与半离线示例板闭环（EDA 4.1.123，22/23 步通过，末步读本地工程清单需在本机跑））。
 
 - 嘉立创 EDA 专业版桌面客户端 4.1.70 以上（已在 4.1.126 验证），保持打开
 - Python 3.10 以上（依赖随安装自动装好）

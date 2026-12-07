@@ -3,7 +3,7 @@
 本文记录 EasyBoard 的设计决定、规则与已验证的结果，随开发持续更新。使用方法见 [README](../README.md)。
 EasyBoard 是第三方社区项目，基于嘉立创 EDA 专业版的官方内置 CLI，非嘉立创官方产品。
 
-最后更新：2026-12-07。支持 macOS、Windows 与 Linux；实测环境：嘉立创 EDA 专业版 4.1.126（macOS，半离线模式）、ngspice 47；Linux 做过客户端查找、XDG 文档目录与 doctor 连接核对（EDA 4.1.123，当时为在线模式），半离线完整闭环待实测。
+最后更新：2026-12-07。支持 macOS、Windows 与 Linux；实测环境：嘉立创 EDA 专业版 4.1.126（macOS，半离线模式）、ngspice 47；Linux 做过客户端查找、XDG 文档目录、doctor 连接核对与半离线示例板闭环（EDA 4.1.123，22/23 步通过；末步 project_tree 读本地工程清单，跨机转发时不适用，本机跑应通过）。
 
 ## 1. 定位
 
