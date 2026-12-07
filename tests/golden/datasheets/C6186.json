@@ -1,0 +1,28 @@
+{
+ "lcsc": "C6186",
+ "part": "AMS1117-3.3",
+ "footprint": "SOT-223",
+ "package": "SOT223",
+ "expect": 4,
+ "symbolPins": {
+  "1": "GND",
+  "2": "VOUT",
+  "3": "VIN",
+  "4": "VOUT"
+ },
+ "method": "text",
+ "coverage": 0.0,
+ "reliable": false,
+ "pins": {},
+ "symbol": {
+  "checked": 4,
+  "same": 0,
+  "diff": [],
+  "missing": [
+   "1",
+   "2",
+   "3",
+   "4"
+  ]
+ }
+}

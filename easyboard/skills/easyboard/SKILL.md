@@ -25,6 +25,9 @@ description: >
 | 环境 / 打不开 | `easyboard doctor`，有 ✗ 时 `easyboard doctor --fix` | 逐项检查客户端、环境、连接、窗口；`--fix` 自动启动客户端、新开窗口 |
 | 核对料号 | `easyboard parts C8734 C1525 …` | 每个料号一行：型号、封装、基础 / 扩展库 |
 | 查引脚号 | `easyboard pins C8734 …` | 每个器件一行：脚号=符号引脚名 |
+| 读数据手册 | `easyboard datasheet C8734 [--spec spec.json --ref U1]` | 本地解析手册引脚表（编号、名称、类型、复用功能），与符号的一致率；加 --spec / --ref 把用到的引脚名写入 pinNames；提示「没有可识别的引脚表」时人工核对 |
+| 常用电路 | `easyboard circuit list`；`circuit show 名称`；`circuit add spec.json 名称 参数=值 …` | 16 个模板（电源、降压、输入防护、USB-C、RS-485、光耦输入、继电器、传感器、指示灯、按键、复位、晶振、分压等），元件值由程序算并写入规格；输出里的「待办」必须处理 |
+| 电源选型 | `easyboard circuit power vin=5 vin_min=4.4 vout=3.3 current_ma=300` | 在低压差稳压器与降压芯片中选，并给出每个候选的理由 |
 | 检查规格 | `easyboard lint spec.json` | 错误必须改，建议尽量补 |
 | 仿真电源 | `easyboard sim spec.json` | 电压、稳压器余量 / 功耗、LED 电流等几行结果（`build` 也会自动跑） |
 | 跑闭环 | `easyboard build spec.json --decide agent` | 每步一行，最后是十几行摘要 |
@@ -39,7 +42,7 @@ description: >
    交给 Agent 用 `--decide agent`；用户自己定则用 `--target new-project|new-board|modify`、`--route-style`、`--signal-width`。
    未给 `--decide` 又缺设置时，`build` 以退出码 6 停止并给出问句。
 2. **选器件**：给出候选料号，`parts` 核对（优先基础库，社区伪编号 C99… 不用）。
-3. **写规格**：格式见 [references/spec-format.md](references/spec-format.md)。引脚号用 `pins` 查，`pinNames` 写**数据手册**上的名字
+3. **写规格**：格式见 [references/spec-format.md](references/spec-format.md)。芯片先用 `datasheet` 读手册引脚表（选脚看复用功能），连好网络后用 `datasheet … --spec --ref` 把引脚名写入 `pinNames`；手册读不出时再按手册人工填写
    （程序会和符号逐脚核对，不一致时先查手册，不要改 `pinNames` 迁就符号）。电源网络写 `netProps.<网>.currentMa`（必要时 `voltageV`），
    它决定线宽、稳压器散热铺铜；不要随手写 `pour: true`。用 `blocks` 按功能分组，滤波电容和它的芯片同组。然后 `lint`。
 4. **跑闭环**：`build`。看最后的摘要：通过就汇报；失败按摘要改规格后重跑。

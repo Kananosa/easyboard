@@ -1,0 +1,37 @@
+{
+ "lcsc": "C8963",
+ "part": "SP3485EN-L/TR",
+ "footprint": "SOIC-8",
+ "package": "SOIC8",
+ "expect": 8,
+ "symbolPins": {
+  "1": "RO",
+  "2": "RE#",
+  "3": "DE",
+  "4": "DI",
+  "5": "GND",
+  "6": "A",
+  "7": "B",
+  "8": "VCC"
+ },
+ "method": "text",
+ "coverage": 0.875,
+ "reliable": true,
+ "pins": {
+  "2": "RE",
+  "3": "DE",
+  "4": "DI",
+  "5": "GND",
+  "6": "A",
+  "7": "B",
+  "8": "Vcc"
+ },
+ "symbol": {
+  "checked": 8,
+  "same": 7,
+  "diff": [],
+  "missing": [
+   "1"
+  ]
+ }
+}

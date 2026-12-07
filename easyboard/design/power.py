@@ -228,11 +228,40 @@ def power_tree(spec: DesignSpec) -> dict:
             if all(v is not None for v in volts.values()):
                 regs[ref] = {"in": max(pn, key=volts.get), "out": min(pn, key=volts.get), "pinsIn": [k for k, v in ps.items() if v == max(pn, key=volts.get)],
                              "pinsOut": [k for k, v in ps.items() if v == min(pn, key=volts.get)]}
+    # 降压芯片：输出经电感接到另一路电源（芯片引脚上只有输入电源）——芯片的某个引脚网络经两脚电感 L* 接到另一路电源即视为降压
+    for ref, ps in pins.items():
+        if ref in regs or conn(ref) or len(ps) < 4 or not any(is_ground(v) for v in ps.values()):
+            continue
+        rin = [v for v in ps.values() if v in rails]
+        for lref, lps in pins.items():
+            if not re.match(r"^L\d", lref.upper()) or len(lps) != 2:
+                continue
+            a_, b_ = list(lps.values())
+            for sw, outn in ((a_, b_), (b_, a_)):
+                if sw in ps.values() and sw not in rails and outn in rails and rin and outn not in rin:
+                    regs[ref] = {"in": rin[0], "out": outn, "pinsIn": [k for k, v in ps.items() if v == rin[0]], "pinsOut": [],
+                                 "kind": "buck", "inductor": lref}
     out, checks = {}, []
+
+    def upstream(n: str, depth: int = 0, seen: frozenset = frozenset()) -> list[str]:
+        """沿串联的保险丝 F*、二极管 D*、磁珠 FB* 往上游找来源连接器（如 端子 → 保险丝 → 防反接二极管 → VIN）。"""
+        if depth > 3:
+            return []
+        found = sorted((r for r in pins if conn(r) and n in pins[r].values()), key=lambda r: (src_rank(r), r))
+        if found:
+            return found[:1]
+        for r, ps2 in pins.items():
+            if r in seen or len(ps2) != 2 or not re.match(r"^(F|D|FB)\d", r.upper()) or n not in ps2.values():
+                continue
+            other = next((v for v in ps2.values() if v != n), None)
+            if other and not is_ground(other):
+                got = upstream(other, depth + 1, seen | {r})
+                if got:
+                    return got
+        return []
     for n in rails:
         given = (sp.get(n) or {}).get("source")
-        src = ([given] if given else None) or [r for r, g in regs.items() if g["out"] == n] or \
-            sorted((r for r in pins if conn(r) and n in pins[r].values()), key=lambda r: (src_rank(r), r))[:1]
+        src = ([given] if given else None) or [r for r, g in regs.items() if g["out"] == n] or upstream(n)
         caps = sorted(r for r in pins if decap(r) and n in pins[r].values())
         feeds = sorted(r for r, g in regs.items() if g["in"] == n)
         loads = sorted(r for r, ps in pins.items() if n in ps.values() and r not in src and r not in caps and r not in feeds)

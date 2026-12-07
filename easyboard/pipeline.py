@@ -242,6 +242,44 @@ def run_stitch(sess, log: RunLog, report: dict, spec: DesignSpec, pads: dict, bo
                           + f"\n- DRC：" + ("0 个错误" if not drc.get("groups") else str(drc.get("groups"))) + "\n", encoding="utf-8")
 
 
+def run_datasheet(log: RunLog, report: dict, spec: DesignSpec, parts: dict, geom: dict) -> None:
+    """读数据手册（本地解析）核对芯片引脚：手册与符号、手册与规格 pinNames。下载或解析失败只记录，不阻塞。"""
+    from .datasheet import package_hint, read
+    from .verify.pins import pin_name_matches
+    with log.step("datasheet_pins") as s:
+        out, lines = {}, []
+        pins = spec.pins_by_ref()
+        for p in spec.parts:
+            g = geom.get(p.ref) or {}
+            if len(g.get("pins", [])) < 3 or p.ref.upper().startswith(("J", "H", "CN", "USB", "K", "SW")):
+                continue
+            sym = {str(q["pinNumber"]): q["pinName"] for q in g["pins"]}
+            info = parts.get(p.lcsc) or {}
+            try:
+                r = read(p.lcsc, package_hint(info.get("footprint")), len(sym), sym, info.get("manufacturerPart"))
+            except Exception as e:  # noqa: BLE001 —— 网络或解析失败不影响后续步骤
+                lines.append(f"{p.ref} 读手册失败：{e}")
+                continue
+            sc = r["symbol"]
+            if not r.get("reliable", True):
+                out[p.ref] = {"lcsc": p.lcsc, "reliable": False, "coverage": r.get("coverage")}
+                lines.append(f"{p.ref} 手册中没有可识别的引脚表，需人工核对")
+                continue
+            want = spec.pin_names.get(p.ref, {})
+            bad = [k for k, v in want.items() if k.upper() in r["pins"] and not pin_name_matches(r["pins"][k.upper()]["name"], v)
+                   and _norm_pin(r["pins"][k.upper()]["name"]) != _norm_pin(v)]
+            out[p.ref] = {"lcsc": p.lcsc, "symbol": sc, "specMismatch": bad, "method": r["method"]}
+            lines.append(f"{p.ref} 手册与符号 {sc['same']}/{sc['checked']}" + (f"，规格 pinNames 与手册不符 {bad}" if bad else ""))
+        s["output"] = out
+        s["summary"] = "；".join(lines) or "没有需要核对的芯片"
+        report["datasheet"] = out
+
+
+def _norm_pin(x: str) -> str:
+    import re as _re
+    return _re.sub(r"[\s_\-#\.()]", "", str(x)).upper()
+
+
 def run_sim(log: RunLog, report: dict, spec: DesignSpec, parts: dict) -> None:
     """电源网络仿真（ngspice）。没有 ngspice 时跳过；核对不通过只在摘要中标出，不阻塞 PCB 步骤。"""
     from .sim import brief, find_ngspice, simulate
@@ -429,6 +467,7 @@ def build(spec: DesignSpec, cli: EdaCli, run_root: Path, show: bool = False, kee
                                 f"多连 {len(v['unexpected'])}，料号不符 {len(v['wrongPart'])}"
                                 + (f"；问题 {v['mismatch']}" if v["mismatch"] else ""))
             report["netlist"] = v
+            run_datasheet(log, report, spec, parts, geom)
             run_sim(log, report, spec, parts)
 
             run_pcb(sess, log, report, spec, ids, pcb_mode, route, route_style, signal_width)
@@ -583,6 +622,7 @@ def modify(spec: DesignSpec, cli: EdaCli, run_root: Path, show: bool = False, ro
                 v = verify_netlist(netlist, spec, named)
                 s["output"], s["ok"] = v, v["ok"]
                 s["summary"] = f"连接 {v['matched']}/{v['connections']} 一致，多连 {len(v['unexpected'])}，料号不符 {len(v['wrongPart'])}"
+            run_datasheet(log, report, spec, parts, geom)
             run_sim(log, report, spec, parts)
             if relayout:  # 重新排布：保留器件对象，清掉程序生成的走线 / 过孔 / 覆铜 / 板框，再按规则重新排布、铺铜、布线
                 with log.step("pcb_clear") as s:

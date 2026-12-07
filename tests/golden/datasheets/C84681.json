@@ -1,0 +1,64 @@
+{
+ "lcsc": "C84681",
+ "part": "CH340C",
+ "footprint": "SOP-16",
+ "package": "SOP16",
+ "expect": 16,
+ "symbolPins": {
+  "1": "GND",
+  "2": "TXD",
+  "3": "RXD",
+  "4": "V3",
+  "5": "D+",
+  "6": "D-",
+  "7": "NC.",
+  "8": "OUT#",
+  "9": "CTS#",
+  "10": "DSR#",
+  "11": "RI#",
+  "12": "DCD#",
+  "13": "DTR#",
+  "14": "RTS#",
+  "15": "R232",
+  "16": "VCC"
+ },
+ "method": "table",
+ "coverage": 0.812,
+ "reliable": true,
+ "pins": {
+  "1": "GND",
+  "2": "TXD",
+  "3": "RXD",
+  "4": "V3",
+  "5": "UD+",
+  "6": "UD-",
+  "7": "XI",
+  "8": "XO",
+  "9": "CTS#",
+  "10": "DSR#",
+  "11": "RI#",
+  "12": "DCD#",
+  "16": "VCC"
+ },
+ "symbol": {
+  "checked": 16,
+  "same": 11,
+  "diff": [
+   {
+    "pin": "7",
+    "datasheet": "XI",
+    "symbol": "NC."
+   },
+   {
+    "pin": "8",
+    "datasheet": "XO",
+    "symbol": "OUT#"
+   }
+  ],
+  "missing": [
+   "13",
+   "14",
+   "15"
+  ]
+ }
+}

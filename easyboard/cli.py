@@ -147,6 +147,39 @@ def _circuit_args(a):
     return a
 
 
+def cmd_datasheet(a) -> int:
+    """读数据手册（本地解析）：下载立创手册 PDF，提取引脚表，与编辑器符号比对；--spec/--ref 时把用到的引脚名写入规格 pinNames。"""
+    import json as _json
+    from .datasheet import brief, package_hint, read
+    cli = EdaCli.find(a.cli)
+    with cli.session() as s:
+        parts = s.invoke("resolve_parts", {"lcsc": [a.lcsc]})
+        geo = s.invoke("symbol_geometry", {"lcsc": [a.lcsc]}, 120000)
+    info, g = parts.get(a.lcsc) or {}, geo.get(a.lcsc) or {}
+    sym = {str(q["pinNumber"]): q["pinName"] for q in g.get("pins", [])}
+    res = read(a.lcsc, a.package or package_hint(info.get("footprint")), len(sym) or None, sym or None,
+               a.part or info.get("manufacturerPart"))
+    print(f"{a.lcsc} {info.get('manufacturerPart')}（{info.get('footprint')}）：手册解析 {len(res['pins'])} 脚（{res['method']}）")
+    if a.json:
+        _print(res)
+    else:
+        print("\n".join(brief(res)))
+    if a.spec and a.ref and not res.get("reliable", True):
+        print("引脚表不可信，未写入规格")
+        return 1
+    if a.spec and a.ref:
+        path = Path(a.spec)
+        spec = _json.loads(path.read_text(encoding="utf-8"))
+        used = sorted({e.split(".", 1)[1] for es in spec.get("nets", {}).values() for e in es if e.split(".", 1)[0] == a.ref},
+                      key=lambda k: (len(k), k))
+        names = {k: res["pins"][k.upper()]["name"] for k in used if k.upper() in res["pins"]}
+        spec.setdefault("pinNames", {})[a.ref] = {**spec.get("pinNames", {}).get(a.ref, {}), **names}
+        path.write_text(_json.dumps(spec, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        miss = [k for k in used if k.upper() not in res["pins"]]
+        print(f"已写入 {path} 的 pinNames.{a.ref}：{len(names)} 个引脚" + (f"；手册里没找到 {miss}，请人工核对" if miss else ""))
+    return 0 if res["pins"] else 1
+
+
 def cmd_boards(a) -> int:
     with _project_session(a) as s:
         for b in s.invoke("list_boards", {}, 60000)["boards"]:
@@ -222,6 +255,23 @@ def cmd_golden(a) -> int:
         dst.write_text(new, encoding="utf-8")
         st = out["routing"]["direct"]["stats"]
         print(f"{name}：{'未变' if old == new else '已更新'}；直连 {st['direct']}/{st['connections']}（直线 {st['straight']}）")
+    # 读数据手册的存档：用本机缓存的手册与存档里的符号引脚重新解析
+    from .datasheet import cache_dir, compare, extract_pins
+    for g_path in sorted((root / "tests" / "golden" / "datasheets").glob("*.json")):
+        g = _json.loads(g_path.read_text(encoding="utf-8"))
+        pdf = cache_dir() / f"{g['lcsc']}.pdf"
+        if not pdf.exists():
+            print(f"{g['part']}：本机没有缓存手册，跳过（先运行 easyboard datasheet {g['lcsc']}）")
+            continue
+        r = extract_pins(pdf, g["package"], g["expect"], g["part"], set(g["symbolPins"]))
+        sc = compare(r["pins"], g["symbolPins"])
+        cov = len(set(r["pins"]) & {k.upper() for k in g["symbolPins"]}) / len(g["symbolPins"])
+        newg = {**g, "method": r["method"], "coverage": round(cov, 3), "reliable": cov >= 0.6,
+                "pins": {k: v["name"] for k, v in sorted(r["pins"].items(), key=lambda kv: (len(kv[0]), kv[0]))},
+                "symbol": {k: sc[k] for k in ("checked", "same", "diff", "missing")}}
+        changed = newg != g
+        g_path.write_text(_json.dumps(newg, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+        print(f"{g['part']}：{'已更新' if changed else '未变'}；手册与符号 {sc['same']}/{sc['checked']}")
     return 0
 
 
@@ -531,6 +581,15 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("action", choices=("list", "show", "add", "power"))
     p.add_argument("rest", nargs="*")
     p.set_defaults(fn=lambda a: cmd_circuit(_circuit_args(a)))
+
+    p = sub.add_parser("datasheet", help="读数据手册引脚表（本地解析，不上传），与符号比对；可把引脚名写入规格")
+    p.add_argument("lcsc")
+    p.add_argument("--package", help="封装（默认取立创封装名，如 LQFP48）")
+    p.add_argument("--part", help="料号（默认取立创型号，用于多型号表选列）")
+    p.add_argument("--spec", help="把用到的引脚名写入该规格的 pinNames")
+    p.add_argument("--ref", help="配合 --spec：器件位号，如 U1")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_datasheet)
 
     p = sub.add_parser("boards", help="列出工程中的板子")
     p.add_argument("--project", required=True)

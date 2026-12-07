@@ -6,6 +6,25 @@
 适用于以 MCU 为核心的中小型板卡：控制板、传感器与采集板、USB 转接与调试工具、电源模块、物联网节点等；
 高速设计（DDR、射频、高速差分）后续逐步扩展。第三方社区项目，只使用嘉立创 EDA 专业版内置的官方 CLI，非嘉立创官方产品。
 
+## 功能一览
+
+| 功能 | 做什么 | 命令 |
+| --- | --- | --- |
+| 一键闭环 | 从设计规格到可下单的 PCB：规格检查 → 原理图 → 网表核对 → 读手册核对引脚 → 电源仿真 → 排布 → 布线 → 铺铜与过孔 → DRC，每步回读核对 | `easyboard build` |
+| 选型核对 | 按立创编号核对型号、封装、基础库 / 扩展库；搜索时过滤社区伪编号 | `easyboard parts` |
+| 读数据手册 | 下载立创手册并在本地解析引脚表（编号、名称、类型、复用功能），与编辑器符号比对，可写入规格 | `easyboard datasheet` |
+| 电路库 | 16 个常用电路模板（降压、线性稳压、输入防护、USB-C、RS-485、光耦输入、继电器、传感器、指示灯、按键、复位、晶振、分压等），元件值由程序计算 | `easyboard circuit` |
+| 电源设计 | 电源树与电流预算；在低压差稳压器与降压芯片中选型并给出理由；电源主干先布、报告最窄处承载电流；按需铺铜 | `easyboard circuit power`、`build` |
+| 原理图 | 按功能块分区自动绘制，导出网表逐脚核对 | `build` |
+| 电源仿真 | ngspice 核对电源电压、压差余量、功耗、LED 电流、器件降额，模型由器件参数生成 | `easyboard sim` |
+| PCB | 规则排布（不用编辑器自动布局）；相关器件对齐直连，不行才走 45° 拐角；地平面、缝合过孔、散热过孔；DRC 为 0 | `build`、`plan` |
+| 可复现 | 规格相同则结果相同，换模型也一样；离线算出排布与布线计划；回归存档锁定结果 | `easyboard plan`、`selftest`、`golden` |
+| 原位修改 | 在已有板子上更新原理图与 PCB，不新建工程、不删其他内容 | `build --target modify`、`reroute` |
+| 省 token | 每步一条命令、几行输出；失败时摘要直接给出原因与位置 | `easyboard summary` |
+| 自动排查 | 客户端打不开、没有窗口、连不上时逐项检查并自动修复 | `easyboard doctor --fix` |
+| 多宿主 | 一条命令装入 Claude Code、Codex、OpenCode；macOS 与 Windows | `easyboard skills install` |
+| 程序（开发中） | 由网表生成引脚配置、时钟与驱动并本地编译，编译错误进入自动调试 | — |
+
 ## 它怎么工作
 
 | 阶段 | Agent 做什么 | 程序保证什么 | 状态 |
@@ -21,22 +40,26 @@
 
 #嘉立创EDA AI生态热身赛
 
-设计说明与规则见 [docs/design.md](docs/design.md)，目标验收表、真实工程验证计划与测试用例见 [docs/acceptance.md](docs/acceptance.md)。
+设计说明与规则见 [docs/design.md](docs/design.md)，读数据手册的方案见 [docs/datasheet.md](docs/datasheet.md)，目标验收表、真实工程验证计划与测试用例见 [docs/acceptance.md](docs/acceptance.md)。
 
 ## 环境
 
 支持 macOS 与 Windows（两个平台上开发；macOS 上完整实测）。
 
 - 嘉立创 EDA 专业版桌面客户端 4.1.70 以上（已在 4.1.126 验证），保持打开
-- Python 3.10 以上；可选：`matplotlib`（PCB 预览图）、`pdfplumber`（读手册）
+- Python 3.10 以上（依赖随安装自动装好）
 - 可选：ngspice（电源网络仿真）。macOS：`brew install ngspice`；Windows：从 [ngspice 官网](https://ngspice.sourceforge.io/download.html) 下载，
   解压后把 `bin\ngspice_con.exe` 所在目录加入 PATH，或设置 `EASYBOARD_NGSPICE`
 
 ```sh
-pip install -e ".[preview]"        # 安装后可直接用 easyboard 命令；不安装时用 python3 -m easyboard（Windows 用 py -m easyboard）
-easyboard doctor                    # 排查客户端、连接、窗口、工程目录；有问题加 --fix 自动修复
-easyboard selftest                  # 不开编辑器的自检
+python3 -m venv .venv                        # Windows：py -m venv .venv
+.venv/bin/pip install -e ".[preview]"        # Windows：.venv\Scripts\pip install -e ".[preview]"
+.venv/bin/easyboard doctor                   # 排查客户端、连接、窗口、工程目录；有问题加 --fix 自动修复
+.venv/bin/easyboard selftest                 # 不开编辑器的自检
 ```
+
+依赖随安装自动装好：读数据手册用的 pdfplumber 是必装项（Agent 自带功能），预览图用的 matplotlib 在 `[preview]` 里。
+想在任意目录直接用 `easyboard` 命令，可用 `pipx install -e .` 或 `uv tool install -e .` 安装。
 
 自动查找失败时可用环境变量指定：
 
@@ -76,7 +99,11 @@ easyboard skills install --scope project       # 装进当前仓库（.claude/sk
 
 ```sh
 easyboard parts C8734 C84681                   # 核对料号：每个一行（型号、封装、基础 / 扩展库）
-easyboard pins C84681                          # 查符号引脚号与引脚名（写规格用）
+easyboard pins C84681                          # 查符号引脚号与引脚名
+easyboard datasheet C8734 --spec spec.json --ref U1   # 读数据手册引脚表（本地解析），与符号比对，把用到的引脚名写入规格
+easyboard circuit list                         # 电路库：16 个常用电路模板
+easyboard circuit add spec.json buck vin_net=VIN vout_net=5V vin=24 vout=5 current_ma=1000   # 计算元件值并写入规格
+easyboard circuit power vin=5 vin_min=4.4 vout=3.3 current_ma=300   # 电源选型：低压差稳压器还是降压
 easyboard lint examples/stm32-ldo/spec.json    # 检查规格缺漏
 easyboard sim examples/stm32-ldo/spec.json --parts tests/fixtures/stm32-ldo.parts.json   # 电源网络仿真（ngspice）
 easyboard build examples/stm32-min/spec.json --decide agent      # 跑闭环：每步一行，最后十几行摘要

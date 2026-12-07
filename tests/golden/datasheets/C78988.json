@@ -1,0 +1,30 @@
+{
+ "lcsc": "C78988",
+ "part": "SY8089AAAC",
+ "footprint": "SOT-23-5",
+ "package": "SOT235",
+ "expect": 5,
+ "symbolPins": {
+  "1": "EN",
+  "2": "GND",
+  "3": "LX",
+  "4": "IN",
+  "5": "FB"
+ },
+ "method": "table",
+ "coverage": 1.0,
+ "reliable": true,
+ "pins": {
+  "1": "EN",
+  "2": "GND",
+  "3": "LX",
+  "4": "IN",
+  "5": "FB"
+ },
+ "symbol": {
+  "checked": 5,
+  "same": 5,
+  "diff": [],
+  "missing": []
+ }
+}

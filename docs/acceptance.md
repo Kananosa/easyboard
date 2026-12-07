@@ -18,6 +18,7 @@
 | 7 | 线宽按电流 | 电源线宽 = max(15 mil, IPC-2221×1.5, 1 mm/A)，信号线宽由用户选（≥ 8 mil） | `routing_plan.json` 的 `netProps` | 5V 500 mA → 20 mil，3V3 300 mA → 15 mil，信号 8 mil | ✅ |
 | 8 | 固定脚本布线 | 靠在一起的器件横平竖直直连，不行走 45° 夹角，无长斜线；直连线段在最终 PCB 中全部保留；DRC 0 | `pcb_route` 步骤、`routing.md`、`pcb_routed.png` | 直连 10/14/8 条，线段保留 16/16、20/20、10/10；三块 DRC 0；stm32-ldo 信号过孔 15 → 3 | ✅ |
 | 8b | 布线后过孔（回流 / 散热） | 两层都有地铜时打地缝合过孔；每块顶层地铜皮至少一个地过孔或地焊盘；散热焊盘按网络处理；DRC 0 | `pcb_stitch` 步骤、`pcb_routed.png` | stm32-min 28 个、ch340 42 个、stm32-ldo 73 个缝合过孔，顶层地铜皮 23 / 37 / 36 块全部接地；稳压器散热片在 3V3 局部铜皮内；三块 DRC 0 | ✅ |
+| 3b | 电路库 | 常用电路模板自动计算元件值、只用已核对器件、生成的规格通过检查；电源在线性稳压器与降压芯片间按条件选型 | `easyboard circuit`；`tests/test_circuits.py` | 16 个模板；用 10 个模板拼出的工业节点规格 0 错误，电源树识别两级降压；USB 5 V→3.3 V / 300 mA 选 SY8089 降压、100 mA 选 XC6206 | ✅ |
 | 4b | 电源网络仿真 | 由立创参数生成模型，ngspice 直流工作点核对电压、稳压器余量 / 电流 / 功耗、LED 电流、电阻功耗、电容耐压、芯片供电 | `easyboard sim`、`build` 的 `simulate` 步骤 | 三块示例板全部通过；stm32-ldo 3V3 3.300 V、AMS1117 余量 1.67 V、LED 1.31 mA | ✅ |
 | 9 | 可复现（换模型结果相同） | 同样的规格与封装焊盘得到同样的排布与布线计划；离线计划与编辑器内运行一致 | `easyboard plan …`；`python3 -m unittest discover -s tests`（golden 测试） | 三块板存档比对通过；离线与编辑器运行连接、形状、过孔、铺铜一致，坐标差 ≤ 0.2 mil | ✅ |
 | 10 | 纯文本 / 视觉双通道 | 无图像能力的模型有字符示意图与文字布线结果；有图像能力的模型有原理图 PNG、排布与布线图 | 运行目录中的 `*_preview.md`、`routing.md`、`*.png` | 三块板均生成 | ✅ |
@@ -26,7 +27,7 @@
 | 11 | Agent Skill 安装 | 一条命令装入 Claude Code、Codex、OpenCode；格式校验通过 | `easyboard skills validate`；`easyboard skills install --host all` | 三个 Skill 校验通过 | ✅ |
 | 11b | 更多宿主与独立运行器 | WorkBuddy：按其 Skill 格式适配，一条命令安装并能跑通示例板；DeepSeek 运行器：不依赖 Agent 宿主，直接调用 DeepSeek API（OpenAI 兼容接口），以 easyboard 命令为工具完成「许愿 → 规格 → 闭环 → 自动调试」 | `easyboard skills install --host workbuddy`；`easyboard agent --model deepseek-chat "需求"` | — | ⏳ |
 | 12 | 原位修改 | 不新建工程，在已有板子上更新原理图与 PCB；不删除工程中其他内容 | `build --target modify [--relayout]`、`reroute --spec` | 三块板多次原位修改通过；遇到器件引用丢失可自动修复 | ✅ |
-| 13 | 手册理解 | 本地解析 PDF（不上传云端），提取引脚表并与符号核对 | `demo/datasheet/pin_table_check.py`（独立脚本） | STM32F103C8 引脚表 48/48、复用功能 95/97 | 🔶 待并入 `easyboard` 命令 |
+| 13 | 读数据手册（Agent 自带） | 按立创编号下载手册并在本地解析引脚表（不上传），与符号比对，可写入规格 pinNames；读不出时明确提示人工核对 | `easyboard datasheet`、`build` 的 `datasheet_pins` 步骤；`tests/test_datasheet.py` | STM32F103 48/48、ESP32-C3 模组 52/53、SY8089 5/5、SP3485 7/8、CH340C 11/16（差异如实标出）、AMS1117 提示人工核对 | ✅ |
 | 14 | 软硬件闭环 | 由回读网表生成引脚配置、时钟与驱动并本地编译 | — | — | ⏳ |
 | 15 | 多模型评测 | 同一需求交给多家模型写规格，比较规格检查、离线计划与闭环成功率 | — | 固定脚本已保证「规格相同则结果相同」 | ⏳ |
 
@@ -53,7 +54,7 @@ Agent 自动调试轮次；token 用量与耗时；同一需求多次运行（�
 | 1 stm32-min | STM32F103C8T6 最小系统：去耦、BOOT0 下拉、指示灯、SWD | `easyboard build examples/stm32-min/spec.json --decide agent` | 网表 31/31；规则 7/7；直连 10 条（直线 7）；DRC 0。[证据](evidence/stm32-min/report.md) |
 | 2 stm32-ldo | 用例 1 + 5V 输入、AMS1117-3.3 稳压、电流与分区铺铜 | `easyboard build examples/stm32-ldo/spec.json --decide agent` | 网表 41/41；规则 8/8；直连 14 条（直线 11）；电源主干先布、瓶颈核对通过；地缝合过孔 73；DRC 0。[证据](evidence/stm32-ldo/report.md) |
 | 3 ch340-usb-serial | Type-C 转 TTL 串口：CH340C、CC 下拉、VBUS 电容、电源灯、排针 | `easyboard build examples/ch340-usb-serial/spec.json --decide agent` | 网表 39/39；规则 5/5；直连 8 条（直线 7）；DRC 0。[证据](evidence/ch340-usb-serial/report.md) |
-| 4 离线回归 | 三块板的排布与布线计划、直连规则、过孔规则、电源策略、仿真、规格检查 | `easyboard selftest` | 31 项通过 |
+| 4 离线回归 | 三块板的排布与布线计划、直连规则、过孔规则、电源策略、仿真、规格检查 | `easyboard selftest` | 41 项通过 |
 
 用例 1–3 需要打开嘉立创 EDA 专业版桌面客户端；用例 4 不需要。
 

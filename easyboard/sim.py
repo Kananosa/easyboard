@@ -91,10 +91,17 @@ def build_model(spec: DesignSpec, parts: dict) -> dict:
         if not p.get("Voltage Dropout"):
             assumptions.append(f"{ref} 没有压差参数，按 1.0 V")
         i_, o_ = node(g["in"]), node(g["out"])
-        lines += [f"B{ref} {ref.lower()}_o 0 V = min(V({i_}) - {dropout:g}, {vout:g})",
-                  f"Vs{ref} {ref.lower()}_o {o_} 0", f"F{ref} {i_} 0 Vs{ref} 1"]
+        if g.get("kind") == "buck":  # 降压：输出为额定电压，输入电流按功率守恒（效率按 85 %）
+            vout = voltage_of(g["out"], spec.net_props) or vout
+            lines += [f"B{ref} {ref.lower()}_o 0 V = {vout:g}", f"Vs{ref} {ref.lower()}_o {o_} 0",
+                      f"B{ref}in {i_} 0 I = V({o_}) * I(Vs{ref}) / (max(V({i_}), 0.5) * 0.85)"]
+            assumptions.append(f"{ref} 按降压建模：输出 {vout:g} V，效率 85 %")
+            dropout = 0.0
+        else:
+            lines += [f"B{ref} {ref.lower()}_o 0 V = min(V({i_}) - {dropout:g}, {vout:g})",
+                      f"Vs{ref} {ref.lower()}_o {o_} 0", f"F{ref} {i_} 0 Vs{ref} 1"]
         meta.setdefault("regulators", []).append({"ref": ref, "in": g["in"], "out": g["out"], "vout": vout, "dropout": dropout,
-                                                 "imax": imax, "vsense": f"vs{ref}".lower()})
+                                                 "imax": imax, "vsense": f"vs{ref}".lower(), "kind": g.get("kind", "ldo")})
     # 二端无源器件与 LED
     leds = []
     for ref, ps in sorted(pins.items()):

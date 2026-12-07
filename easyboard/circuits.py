@@ -35,10 +35,22 @@ REGULATORS = {
                     "pins": {"in": "3", "out": "2", "gnd": "1"}, "basic": True, "bipolar": True},
     "SY8089AAAC": {"lcsc": "C78988", "kind": "buck", "vin_min": 2.7, "vin_max": 5.5, "imax": 2.0,
                    "pins": {"en": "1", "gnd": "2", "lx": "3", "in": "4", "fb": "5"}},
+    "TPS54202DDCR": {"lcsc": "C191884", "kind": "buck", "vin_min": 4.5, "vin_max": 28.0, "imax": 2.0,
+                     "pins": {"gnd": "1", "sw": "2", "in": "3", "fb": "4", "en": "5", "bst": "6"}},
     "TPS563201DDCR": {"lcsc": "C116592", "kind": "buck", "vin_min": 4.5, "vin_max": 17.0, "imax": 3.0,
                       "pins": {"gnd": "1", "sw": "2", "in": "3", "fb": "4", "en": "5", "bst": "6"}},
 }
 T_AMBIENT, T_J_LIMIT, MARGIN = 25.0, 100.0, 0.15   # 压差之外再留 0.15 V
+PIN_NAMES = {
+    "C5446": {"1": "GND", "2": "VOUT", "3": "VIN"}, "C82942": {"1": "VIN", "2": "VSS", "3": "CE", "5": "VOUT"},
+    "C51118": {"1": "VIN", "2": "GND", "3": "EN", "5": "VOUT"}, "C47773": {"1": "VIN", "2": "GND", "3": "EN", "5": "VOUT"},
+    "C6186": {"1": "GND", "2": "VOUT", "3": "VIN"}, "C78988": {"1": "EN", "2": "GND", "3": "LX", "4": "IN", "5": "FB"},
+    "C191884": {"1": "GND", "2": "SW", "3": "VIN", "4": "FB", "5": "EN", "6": "BOOT"},
+    "C116592": {"1": "GND", "2": "SW", "3": "VIN", "4": "VFB", "5": "EN", "6": "VBST"},
+    "C8963": {"1": "RO", "2": "RE#", "3": "DE", "4": "DI", "5": "GND", "6": "A", "7": "B", "8": "VCC"},
+    "C29981": {"1": "AN", "2": "CAT", "3": "EM", "4": "COL"}, "C2757850": {"2": "VDD", "3": "SCL", "4": "SDA", "5": "GND"},
+    "C20917": {"1": "G", "2": "S", "3": "D"},
+}
 
 
 def choose_regulator(vin: float, vout: float, iout_ma: float, vin_min: float | None = None, ta: float = T_AMBIENT) -> dict:
@@ -113,7 +125,7 @@ def _fmt(v: float, unit: str) -> str:
 class Fragment:
     def __init__(self, spec: dict, block: str):
         self.spec, self.block = spec, block
-        self.parts, self.nets, self.notes, self.todo, self.net_props = [], {}, [], [], {}
+        self.parts, self.nets, self.notes, self.todo, self.net_props, self.pin_names = [], {}, [], [], {}, {}
 
     def ref(self, prefix: str) -> str:
         used = {p["ref"] for p in self.spec.get("parts", [])} | {p["ref"] for p in self.parts}
@@ -122,11 +134,13 @@ class Fragment:
             n += 1
         return f"{prefix}{n}"
 
-    def part(self, prefix: str, lcsc: str | None, value: str = "", **extra) -> str:
+    def part(self, prefix: str, lcsc: str | None, value: str = "", todo: str | None = None, **extra) -> str:
         r = self.ref(prefix)
         item = {"ref": r, "lcsc": lcsc or "C0"}
-        if extra.get("todo"):
-            self.todo.append(f"{r}：{extra['todo']}")
+        if lcsc in PIN_NAMES and prefix in ("U", "Q"):
+            self.pin_names[r] = dict(PIN_NAMES[lcsc])
+        if todo:
+            self.todo.append(f"{r}：{todo}")
         self.parts.append(item)
         if value:
             self.notes.append(f"{r} = {value}")
@@ -324,4 +338,236 @@ def apply(spec: dict, f: Fragment) -> dict:
     blocks.append({"name": name, "refs": [p["ref"] for p in f.parts]})
     for n, g in f.net_props.items():
         spec.setdefault("netProps", {}).setdefault(n, {}).update({k: v for k, v in g.items() if k not in spec["netProps"][n]})
+    for r, names in f.pin_names.items():
+        spec.setdefault("pinNames", {})[r] = names
     return spec
+
+
+# ---------------------------------------------------------------- 降压、接口与防护（2026-12-06 补充） ----
+# 降压芯片参数（手册）：TPS54202 VFB 0.596 V、500 kHz、BOOT–SW 0.1 µF；SY8089 VFB 0.6 V、1.5 MHz、输入 ≥ 10 µF
+BUCK = {"TPS54202DDCR": {"vfb": 0.596, "fsw": 500e3, "boot": True, "cin": ("C18791", "10uF 50V 1210")},
+        "SY8089AAAC": {"vfb": 0.6, "fsw": 1.5e6, "boot": False, "cin": ("C15850", "10uF 25V 0805")}}
+INDUCTORS = [(2.2e-6, 2.7, "C2903010"), (4.7e-6, 2.9, "C5352103"), (10e-6, 3.2, "C6502459"), (22e-6, 2.7, "C52164340")]  # (L, Isat A, 编号)
+TERMINAL_2P = "C474881"      # KF301-5.0-2P
+PPTC_05A = "C46970786"       # SMD1812P050TF/33，60 V，保持 0.5 A
+TVS_28V = "C356769"          # SMBJ28A 单向，1 = A，2 = K
+SCHOTTKY_3A = "C8678"        # SS34，1 = K，2 = A
+TYPEC = "C165948"            # TYPE-C-31-M-12
+USB_ESD = "C7519"            # USBLC6-2SC6：1、6 = I/O1，3、4 = I/O2，2 = GND，5 = VBUS（ST 手册）
+RS485 = "C8963"              # SP3485EN：1 RO、2 RE#、3 DE、4 DI、5 GND、6 A、7 B、8 VCC
+OPTO = "C29981"              # EL357N：1 AN、2 CAT、3 EM、4 COL
+AHT20 = "C2757850"           # 2 VDD、3 SCL、4 SDA、5 GND
+SIGNAL_DIODE = "C81598"      # 1N4148W，1 = K，2 = A
+RELAY_5V = "C35449"          # SRD-05VDC-SL-C（符号引脚未命名，引脚定义需按手册核对）
+
+
+def e24_pair(ratio: float, r2_range=(10e3, 100e3)) -> tuple[float, float, float]:
+    """分压电阻：在 E24 中找 R1 / R2 使 R1 / R2 最接近 ratio（R2 在给定范围内），返回 (R1, R2, 相对误差)。"""
+    best = None
+    for dec2 in (1e3, 1e4, 1e5):
+        for v2 in E24:
+            r2 = v2 * dec2
+            if not (r2_range[0] <= r2 <= r2_range[1]):
+                continue
+            r1 = e24(r2 * ratio, up=False)
+            err = (r1 / r2 - ratio) / ratio if ratio else 0
+            if best is None or abs(err) < abs(best[2]):
+                best = (r1, r2, err)
+    return best
+
+
+def resistor_for_power(ohm: float, watts: float) -> dict:
+    """按功耗选封装（按 50 % 降额）：0402 62.5 mW、0603 100 mW、0805 125 mW、1206 250 mW。"""
+    for pkg, rating in (("0402", 0.0625), ("0603", 0.1), ("0805", 0.125), ("1206", 0.25)):
+        if watts <= rating * 0.5:
+            if pkg == "0402":
+                return {**r0402(ohm), "package": pkg}
+            return {"lcsc": None, "package": pkg, "todo": f"{_fmt(ohm, 'Ω')} {pkg} 电阻（功耗 {watts * 1000:.0f} mW，需额定 ≥ {watts * 2000:.0f} mW），"
+                    f"用 easyboard parts 核对后填入"}
+    return {"lcsc": None, "package": "≥2512", "todo": f"{_fmt(ohm, 'Ω')} 功耗 {watts:.2f} W，需大功率电阻"}
+
+
+def t_buck(spec, vin_net: str = "VIN", vout_net: str = "5V", vin: float = 24.0, vout: float = 5.0, current_ma: float = 1000,
+           chip: str = "", **_):
+    """降压电路：按输入选芯片（≤ 5.5 V 用 SY8089，否则 TPS54202），计算反馈分压、电感与电容。
+    反馈：Vout = VFB × (1 + R1 / R2)，R1 / R2 在 E24 中取误差最小的一对。
+    电感：L = Vout × (Vin − Vout) / (Vin × f × ΔI)，纹波 ΔI 取 40 % 设计电流，取不小于计算值的电感；饱和电流 ≥ 1.3 × (I + ΔI / 2)。
+    电容：输入按手册（TPS54202 用 50 V 10 µF，SY8089 ≥ 10 µF）；输出 2 × 22 µF 为常用值，需按手册的环路稳定要求核对；
+    TPS54202 的 BOOT–SW 接 0.1 µF；EN 悬空为使能（手册：内部上拉），需欠压锁定时再加分压。"""
+    f = Fragment(spec, "降压电源")
+    name = chip or ("SY8089AAAC" if vin <= 5.5 else "TPS54202DDCR")
+    b, r = BUCK[name], REGULATORS[name]
+    i = current_ma / 1000
+    if vin > r["vin_max"] or i > r["imax"]:
+        f.todo.append(f"{name} 不满足：输入 ≤ {r['vin_max']:g} V、电流 ≤ {r['imax']:g} A")
+    di = 0.4 * i
+    l_calc = vout * (vin - vout) / (vin * b["fsw"] * di)
+    isat_need = 1.3 * (i + di / 2)
+    ind = next(((L, s, c) for L, s, c in INDUCTORS if L >= l_calc * 0.95 and s >= isat_need), None)
+    r1v, r2v, err = e24_pair(vout / b["vfb"] - 1)
+    u = f.part("U", r["lcsc"], name)
+    lr = f.part("L", ind[2] if ind else None, _fmt(ind[0], "H") if ind else "", todo=None if ind else f"需 ≥ {l_calc * 1e6:.1f} µH、Isat ≥ {isat_need:.1f} A 的电感")
+    cin = f.part("C", b["cin"][0], b["cin"][1])
+    co1 = f.part("C", C_BULK[22e-6], "22uF")
+    co2 = f.part("C", C_BULK[22e-6], "22uF")
+    a, bb = r0402(r1v), r0402(r2v)
+    r1 = f.part("R", a["lcsc"], _fmt(r1v, "Ω"), todo=a.get("todo"))
+    r2 = f.part("R", bb["lcsc"], _fmt(r2v, "Ω"), todo=bb.get("todo"))
+    p, gnd = r["pins"], _ground(spec)
+    sw, fb = f.unique_net("SW"), f.unique_net("FB")
+    f.net(vin_net, f"{u}.{p['in']}", f"{cin}.1")
+    f.net(sw, f"{u}.{p.get('lx', p.get('sw'))}", f"{lr}.1")
+    f.net(vout_net, f"{lr}.2", f"{co1}.1", f"{co2}.1", f"{r1}.1")
+    f.net(fb, f"{u}.{p['fb']}", f"{r1}.2", f"{r2}.1")
+    f.net(gnd, f"{u}.{p['gnd']}", f"{cin}.2", f"{co1}.2", f"{co2}.2", f"{r2}.2")
+    if name == "SY8089AAAC":
+        f.net(vin_net, f"{u}.{p['en']}")          # EN 接输入：上电即工作
+    if b["boot"]:
+        cb = f.part("C", C0402[100e-9], "100nF")
+        f.net(f.unique_net("BOOT"), f"{u}.{p['bst']}", f"{cb}.1")
+        f.net(sw, f"{cb}.2")
+    f.net_props = {vin_net: {"kind": "power", "voltageV": vin}, vout_net: {"kind": "power", "voltageV": vout, "currentMa": current_ma}}
+    f.notes += [f"{name}，开关频率 {b['fsw'] / 1e3:g} kHz，VFB {b['vfb']:g} V",
+                f"反馈 R1 {_fmt(r1v, 'Ω')} / R2 {_fmt(r2v, 'Ω')} → Vout {b['vfb'] * (1 + r1v / r2v):.3f} V（误差 {err * 100:+.1f} %）",
+                f"电感计算 {l_calc * 1e6:.1f} µH（纹波 {di * 1000:.0f} mA），选 {_fmt(ind[0], 'H') if ind else '—'}，饱和电流需 ≥ {isat_need:.2f} A",
+                "布局：输入电容、芯片地、输出电容的回路尽量小；开关节点（SW）铜皮尽量短小；反馈走线远离电感与开关节点"]
+    return f
+
+
+def t_input_protect(spec, vin_net: str = "VIN", **_):
+    """直流输入防护：接线端子 → 自恢复保险丝（0.5 A / 60 V）→ 肖特基防反接（SS34，3 A）→ TVS（SMBJ28A，适合 9–24 V 输入）。"""
+    f = Fragment(spec, "输入防护")
+    j = f.part("J", TERMINAL_2P)
+    fu = f.part("F", PPTC_05A, "0.5A")
+    d = f.part("D", SCHOTTKY_3A, "SS34")
+    tv = f.part("D", TVS_28V, "SMBJ28A")
+    gnd = _ground(spec)
+    raw, fused = f.unique_net("VIN_RAW"), f.unique_net("VIN_F")
+    f.net(raw, f"{j}.1", f"{fu}.1")
+    f.net(fused, f"{fu}.2", f"{d}.2")
+    f.net(vin_net, f"{d}.1", f"{tv}.2")
+    f.net(gnd, f"{j}.2", f"{tv}.1")
+    f.net_props = {vin_net: {"kind": "power"}}
+    f.notes.append("防反接压降约 0.5 V；TVS 工作电压 28 V，适合 9–24 V 供电；保险丝保持电流 0.5 A")
+    return f
+
+
+def t_usb_c_power(spec, vout_net: str = "5V", dp: str = "", dm: str = "", **_):
+    """USB-C 设备端：CC1 / CC2 各 5.1 kΩ 下拉（请求默认 5 V）；VBUS 经 SS34 并入 5 V（可与其他 5 V 来源或运算）；
+    给出 dp / dm（芯片引脚）时加 USBLC6-2SC6 静电保护，D+ / D− 各接一组 I/O（1、6 / 3、4）。"""
+    f = Fragment(spec, "USB-C 输入")
+    j = f.part("J", TYPEC)
+    rc1 = f.part("R", R0402[5100], "5.1kΩ")
+    rc2 = f.part("R", R0402[5100], "5.1kΩ")
+    d = f.part("D", SCHOTTKY_3A, "SS34")
+    gnd, vbus = _ground(spec), f.unique_net("VBUS")
+    f.net(vbus, f"{j}.A4B9", f"{j}.B4A9", f"{d}.2")
+    f.net(vout_net, f"{d}.1")
+    f.net(gnd, f"{j}.A1B12", f"{j}.B1A12", f"{j}.1", f"{j}.2", f"{j}.3", f"{j}.4", f"{rc1}.2", f"{rc2}.2")
+    f.net(f.unique_net("CC1"), f"{j}.A5", f"{rc1}.1")
+    f.net(f.unique_net("CC2"), f"{j}.B5", f"{rc2}.1")
+    if dp and dm:
+        esd = f.part("U", USB_ESD, "USBLC6-2SC6")
+        f.net(f.unique_net("USB_DP"), f"{j}.A6", f"{j}.B6", f"{esd}.1", f"{esd}.6", dp)
+        f.net(f.unique_net("USB_DN"), f"{j}.A7", f"{j}.B7", f"{esd}.3", f"{esd}.4", dm)
+        f.net(vbus, f"{esd}.5")
+        f.net(gnd, f"{esd}.2")
+    f.net_props = {vout_net: {"kind": "power", "voltageV": 5.0}, vbus: {"kind": "power", "voltageV": 5.0}}
+    return f
+
+
+def t_rs485(spec, ro: str, di: str, de: str, supply: str = "3V3", termination: str = "no", **_):
+    """RS-485：SP3485（3.3 V）；RE# 与 DE 接在一起由一个引脚控制收发；VCC 100 nF；A / B 引到 2 位端子；
+    终端电阻 120 Ω 可选（总线两端各一只）。"""
+    f = Fragment(spec, "RS-485")
+    u = f.part("U", RS485, "SP3485EN")
+    c = f.part("C", C0402[100e-9], "100nF")
+    j = f.part("J", TERMINAL_2P)
+    gnd = _ground(spec)
+    a, b = f.unique_net("RS485_A"), f.unique_net("RS485_B")
+    f.net(f.unique_net("RS485_RO"), f"{u}.1", ro)
+    f.net(f.unique_net("RS485_DI"), f"{u}.4", di)
+    f.net(f.unique_net("RS485_DE"), f"{u}.2", f"{u}.3", de)
+    f.net(a, f"{u}.6", f"{j}.1")
+    f.net(b, f"{u}.7", f"{j}.2")
+    f.net(supply, f"{u}.8", f"{c}.1")
+    f.net(gnd, f"{u}.5", f"{c}.2")
+    if termination == "yes":
+        t = r0402(120.0)
+        rt = f.part("R", t["lcsc"], "120Ω", todo=t.get("todo"))
+        f.net(a, f"{rt}.1")
+        f.net(b, f"{rt}.2")
+    f.notes.append("A / B 走线并行等长；总线两端才接 120 Ω 终端")
+    return f
+
+
+def t_opto_input(spec, pin: str, supply: str = "3V3", vin: float = 24.0, current_ma: float = 5.0, **_):
+    """光耦隔离输入（EL357N）：输入侧限流 R = (Vin − 1.2) / I，向上取 E24，按功耗选封装；反并联 1N4148W 防反接；
+    输出侧集电极 10 kΩ 上拉到 supply 后接芯片引脚（输入有电时引脚为低）。输入两端引到端子。"""
+    f = Fragment(spec, "隔离输入")
+    r_val = e24((vin - 1.2) / (current_ma / 1000))
+    pw = (vin - 1.2) ** 2 / r_val
+    rsel = resistor_for_power(r_val, pw)
+    j = f.part("J", TERMINAL_2P)
+    rin = f.part("R", rsel["lcsc"], f"{_fmt(r_val, 'Ω')} {rsel['package']}", todo=rsel.get("todo"))
+    u = f.part("U", OPTO, "EL357N")
+    d = f.part("D", SIGNAL_DIODE, "1N4148W")
+    rpu = f.part("R", R0402[10000], "10kΩ")
+    an, cat = f.unique_net("IN_P"), f.unique_net("IN_N")
+    f.net(f.unique_net("IN_RAW"), f"{j}.1", f"{rin}.1")
+    f.net(an, f"{rin}.2", f"{u}.1", f"{d}.1")
+    f.net(cat, f"{j}.2", f"{u}.2", f"{d}.2")
+    f.net(f.unique_net("IN_OUT"), f"{u}.4", f"{rpu}.1", pin)
+    f.net(supply, f"{rpu}.2")
+    f.net(_ground(spec), f"{u}.3")
+    f.notes.append(f"输入电流 ({vin:g} − 1.2) V / {_fmt(r_val, 'Ω')} ≈ {(vin - 1.2) / r_val * 1000:.1f} mA，电阻功耗 {pw * 1000:.0f} mW（{rsel['package']}）")
+    return f
+
+
+def t_i2c_sensor(spec, scl: str, sda: str, supply: str = "3V3", pullups: str = "yes", **_):
+    """I²C 温湿度传感器 AHT20：VDD 100 nF 去耦；SCL / SDA 4.7 kΩ 上拉（100 kHz；同一总线只需一组上拉）。"""
+    f = Fragment(spec, "温湿度传感器")
+    u = f.part("U", AHT20, "AHT20")
+    c = f.part("C", C0402[100e-9], "100nF")
+    gnd = _ground(spec)
+    s_cl, s_da = f.unique_net("I2C_SCL"), f.unique_net("I2C_SDA")
+    f.net(s_cl, f"{u}.3", scl)
+    f.net(s_da, f"{u}.4", sda)
+    f.net(supply, f"{u}.2", f"{c}.1")
+    f.net(gnd, f"{u}.5", f"{c}.2")
+    if pullups == "yes":
+        r1 = f.part("R", R0402[4700], "4.7kΩ")
+        r2 = f.part("R", R0402[4700], "4.7kΩ")
+        f.net(s_cl, f"{r1}.1")
+        f.net(s_da, f"{r2}.1")
+        f.net(supply, f"{r1}.2", f"{r2}.2")
+    return f
+
+
+def t_relay(spec, pin: str, coil_supply: str = "5V", coil_a: str = "2", coil_b: str = "5", com: str = "1", no: str = "4", nc: str = "3", **_):
+    """继电器：SRD-05VDC-SL-C，AO3400A 低边驱动（栅极 100 Ω、10 kΩ 下拉），线圈反并 1N4148W 续流；触点 COM / NO 引到端子。
+    该器件符号引脚未命名：默认 coil=2,5、com=1、no=4、nc=3 需按手册核对后用参数改正。"""
+    f = Fragment(spec, "继电器输出")
+    k = f.part("K", RELAY_5V, "SRD-05VDC")
+    q = f.part("Q", NMOS)
+    rg = f.part("R", R0402[100], "100Ω")
+    rpd = f.part("R", R0402[10000], "10kΩ")
+    d = f.part("D", SIGNAL_DIODE, "1N4148W")
+    j = f.part("J", TERMINAL_2P)
+    gnd = _ground(spec)
+    drv, gate, low = f.unique_net("RLY_DRV"), f.unique_net("RLY_G"), f.unique_net("RLY_COIL")
+    f.net(drv, pin, f"{rg}.1")
+    f.net(gate, f"{rg}.2", f"{rpd}.1", f"{q}.1")
+    f.net(gnd, f"{rpd}.2", f"{q}.2")
+    f.net(low, f"{q}.3", f"{k}.{coil_b}", f"{d}.2")
+    f.net(coil_supply, f"{k}.{coil_a}", f"{d}.1")
+    f.net(f.unique_net("RLY_COM"), f"{k}.{com}", f"{j}.1")
+    f.net(f.unique_net("RLY_NO"), f"{k}.{no}", f"{j}.2")
+    f.todo.append(f"{k}：核对 SRD-05VDC-SL-C 引脚定义（当前 coil={coil_a},{coil_b} com={com} no={no} nc={nc}）")
+    return f
+
+
+TEMPLATES.update({"buck": t_buck, "input-protect": t_input_protect, "usb-c-power": t_usb_c_power, "rs485": t_rs485,
+                  "opto-input": t_opto_input, "i2c-sensor": t_i2c_sensor, "relay": t_relay})
+DOCS.update({"buck": t_buck.__doc__, "input-protect": t_input_protect.__doc__, "usb-c-power": t_usb_c_power.__doc__, "rs485": t_rs485.__doc__,
+             "opto-input": t_opto_input.__doc__, "i2c-sensor": t_i2c_sensor.__doc__, "relay": t_relay.__doc__})

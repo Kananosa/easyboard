@@ -90,7 +90,7 @@ def digest(run: Path) -> str:
     done = [s["name"] for s in r.get("steps", []) if s.get("ok")]
     lines.append(f"步骤 {len(done)}/{len(r.get('steps', []))} 通过" + (f"；失败：{failed[0]['name']}" if failed else ""))
     key = {s["name"]: s for s in r.get("steps", [])}
-    for name in ("lint", "pin_names", "verify_netlist", "simulate", "check_pcb", "plan_routing", "pcb_route", "pcb_reroute", "pcb_stitch"):
+    for name in ("lint", "pin_names", "verify_netlist", "datasheet_pins", "simulate", "check_pcb", "plan_routing", "pcb_route", "pcb_reroute", "pcb_stitch"):
         if name in key and key[name].get("ok"):
             lines.append(f"  {name}: {_cut(key[name].get('summary', ''))}")
     if r.get("pcbDrc") is not None:
