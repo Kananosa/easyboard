@@ -79,6 +79,15 @@ class LintTest(unittest.TestCase):
             items = lint(DesignSpec.load(ROOT / f"examples/{name}/spec.json"))
             self.assertFalse([i for i in items if i["level"] == "error"], name)
 
+    def test_described_pinout_must_match_nets(self):
+        """描述里的排针线序与网络不符时报 L13（其他模型写规格时常见），改对后不再报。"""
+        d = json.loads((ROOT / "examples/ch340-usb-3v3/spec.json").read_text(encoding="utf-8"))
+        self.assertNotIn("L13", {i["code"] for i in lint(DesignSpec.from_dict(d))})
+        d["project"]["description"] += "；排针：GND/5V/3V3/TXD/RXD/DTR/RTS"
+        msgs = [i["message"] for i in lint(DesignSpec.from_dict(d)) if i["code"] == "L13"]
+        self.assertTrue(msgs)
+        self.assertIn("1 5V、2 3V3、3 GND", msgs[0])
+
     def test_missing_current_and_dangling_net(self):
         d = json.loads((ROOT / "examples/stm32-ldo/spec.json").read_text(encoding="utf-8"))
         d.pop("netProps", None)

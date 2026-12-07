@@ -147,6 +147,21 @@ def _circuit_args(a):
     return a
 
 
+def cmd_calc(a) -> int:
+    """硬件计算器：公式固定在程序里，模型只给参数。无参数时列出计算器。"""
+    from .calc import CALCS, CalcError, run
+    if not a.name or a.name == "list":
+        for k, (_, _, doc) in CALCS.items():
+            print(f"{k:10} {doc}")
+        return 0
+    try:
+        print(run(a.name, a.params))
+    except CalcError as e:
+        print(f"✗ {e}")
+        return 2
+    return 0
+
+
 def cmd_datasheet(a) -> int:
     """读数据手册（本地解析）：下载立创手册 PDF，提取引脚表，与编辑器符号比对；--spec/--ref 时把用到的引脚名写入规格 pinNames。"""
     import json as _json
@@ -581,6 +596,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("action", choices=("list", "show", "add", "power"))
     p.add_argument("rest", nargs="*")
     p.set_defaults(fn=lambda a: cmd_circuit(_circuit_args(a)))
+
+    p = sub.add_parser("calc", help="硬件计算器：buck / derate / ecap-life / deadtime（list 列出，参数写成 名=值，如 vin=200 fsw=100k）")
+    p.add_argument("name", nargs="?")
+    p.add_argument("params", nargs="*")
+    p.set_defaults(fn=cmd_calc)
 
     p = sub.add_parser("datasheet", help="读数据手册引脚表（本地解析，不上传），与符号比对；可把引脚名写入规格")
     p.add_argument("lcsc")

@@ -45,6 +45,7 @@ description: >
 3. **写规格**：格式见 [references/spec-format.md](references/spec-format.md)。芯片先用 `datasheet` 读手册引脚表（选脚看复用功能），连好网络后用 `datasheet … --spec --ref` 把引脚名写入 `pinNames`；手册读不出时再按手册人工填写
    （程序会和符号逐脚核对，不一致时先查手册，不要改 `pinNames` 迁就符号）。电源网络写 `netProps.<网>.currentMa`（必要时 `voltageV`），
    它决定线宽、稳压器散热铺铜；不要随手写 `pour: true`。用 `blocks` 按功能分组，滤波电容和它的芯片同组。然后 `lint`。
+   描述（`project.description`）只是说明，接口线序等事实以 `nets` 为准；lint 报 L13 时按它给出的实际脚序改描述。
 4. **跑闭环**：`build`。看最后的摘要：通过就汇报；失败按摘要改规格后重跑。
    - `verify_netlist` 不一致：多半是引脚号写错。
    - `pin_names` 不一致：核对手册与料号。

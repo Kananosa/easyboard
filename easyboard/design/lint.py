@@ -59,8 +59,42 @@ def lint(spec: DesignSpec) -> list[dict]:
         conns = [x for x in r["loads"] if x.upper().startswith(("J", "H", "P", "CN", "USB"))]
         if conns and not (spec.net_props.get(n) or {}).get("source"):
             add("info", "L12", f"{n} 取 {r['source']} 为来源，{conns} 视为对外输出；不对时在 netProps.{n}.source 指定")
+    out += _check_described_pinouts(spec, pins)
     if not spec.board_auto and min(spec.board_mm) <= 0:
         add("error", "L09", "固定板框尺寸无效")
+    return out
+
+
+CONNECTOR = ("J", "H", "P", "CN", "CON", "USB")
+
+
+def connector_pinout(pins_of: dict[str, str]) -> list[tuple[str, str]]:
+    """连接器各脚按编号排序：[(脚号, 网络), …]。"""
+    key = lambda k: (0, int(k), "") if k.isdigit() else (1, 0, k)
+    return sorted(pins_of.items(), key=lambda kv: key(kv[0]))
+
+
+def _check_described_pinouts(spec: DesignSpec, pins: dict) -> list[dict]:
+    """L13：描述里写的接口线序必须与网络一致。描述是自由文字，模型常把排针顺序写错（例如写成 GND/5V/3V3，实际 1 脚是 5V）。
+    在描述中找「A/B/C」「A、B、C」这类 ≥ 3 个网络名的序列；若它们都是某个连接器上的网络，而顺序与该连接器按脚号排列的顺序不同，
+    就报出来，并给出按实际脚号写好的一行可直接替换。"""
+    import re
+    out = []
+    norm = lambda x: re.sub(r"[\s_\-]", "", x).upper()
+    seqs = re.findall(r"[A-Za-z0-9_+\-#]+(?:\s*[/、]\s*[A-Za-z0-9_+\-#]+){2,}", spec.description or "")
+    for ref, ps in sorted(pins.items()):
+        if not ref.upper().startswith(CONNECTOR) or len(ps) < 3:
+            continue
+        order = [net for _, net in connector_pinout(ps)]
+        names = {norm(n): n for n in order}
+        for seq in seqs:
+            toks = [t.strip() for t in re.split(r"[/、]", seq) if t.strip()]
+            if len(toks) < 3 or not all(norm(t) in names for t in toks):
+                continue
+            actual = [n for n in order if norm(n) in {norm(t) for t in toks}]
+            if [norm(t) for t in toks] != [norm(n) for n in actual]:
+                fixed = "、".join(f"{k} {n}" for k, n in connector_pinout(ps))
+                out.append({"level": "warn", "code": "L13", "message": f"描述里的 {ref} 线序「{seq}」与网络不符，按脚号实际为：{fixed}；请改描述（以 nets 为准）"})
     return out
 
 
